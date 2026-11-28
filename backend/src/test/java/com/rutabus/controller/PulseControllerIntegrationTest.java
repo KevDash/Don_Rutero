@@ -342,4 +342,83 @@ class PulseControllerIntegrationTest {
                 .andExpect(jsonPath("$.distinctReporters", is(2)))
                 .andExpect(jsonPath("$.escalated", is(false)));
     }
+
+    @Test
+    void adminNoticeActionLinksValidateAndAutoDetectPlatformLabel() throws Exception {
+        String adminToken = jwtTokenProvider.generateToken("admin", "ROLE_ADMIN");
+
+        // Link de Facebook auto-detecta etiqueta "Ver en Facebook"
+        mockMvc.perform(post("/api/admin/notices")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Nuevo recorrido publicado",
+                                "body", "Revisa el aviso completo en nuestra página oficial.",
+                                "severity", "info",
+                                "zoneLabel", "Mazatlán",
+                                "actionUrl", "https://www.facebook.com/donrutero/posts/123",
+                                "pinBanner", true,
+                                "durationHours", 24
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.actionUrl", is("https://www.facebook.com/donrutero/posts/123")))
+                .andExpect(jsonPath("$.actionLabel", is("Ver en Facebook")));
+
+        // Dominio WhatsApp sin https:// se normaliza a https://wa.me/... con etiqueta automática
+        mockMvc.perform(post("/api/admin/notices")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Canal directo",
+                                "body", "Únete al canal para alertas rápidas.",
+                                "severity", "info",
+                                "zoneLabel", "Mazatlán",
+                                "actionUrl", "wa.me/526690000000",
+                                "pinBanner", false,
+                                "durationHours", 12
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.actionUrl", is("https://wa.me/526690000000")))
+                .andExpect(jsonPath("$.actionLabel", is("Abrir en WhatsApp")));
+
+        // Esquema peligroso javascript: y engaños de host/ruta (@, /\) son rechazados con 400
+        for (String badUrl : java.util.List.of(
+                "javascript:alert(1)",
+                "https://facebook.com@evil.com/login",
+                "/\\evil.com",
+                "//evil.com/phish"
+        )) {
+            mockMvc.perform(post("/api/admin/notices")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "title", "Enlace inválido",
+                                    "body", "Prueba seguridad",
+                                    "severity", "info",
+                                    "zoneLabel", "Mazatlán",
+                                    "actionUrl", badUrl,
+                                    "pinBanner", false
+                            ))))
+                    .andExpect(status().isBadRequest());
+        }
+
+        // Un dominio externo con "/facebook.com" en la ruta NO se etiqueta como Facebook
+        mockMvc.perform(post("/api/admin/notices")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Aviso web externo",
+                                "body", "Nota externa.",
+                                "severity", "info",
+                                "zoneLabel", "Mazatlán",
+                                "actionUrl", "https://ejemplo-externo.com/facebook.com",
+                                "pinBanner", false
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.actionLabel", is("Abrir enlace")));
+
+        mockMvc.perform(get("/api/pulse/live"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeNotices[?(@.actionLabel == 'Ver en Facebook')]", hasSize(1)));
+    }
 }

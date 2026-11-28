@@ -5575,6 +5575,141 @@ async function loadLivePulse() {
     }
 }
 
+function normalizeSafeNoticeUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    let url = rawUrl.trim().replace(/[),.;!?]+$/, '');
+    if (!url || /[\u0000-\u001F\u007F\\]/.test(url)) return '';
+    if (/^(javascript|data|vbscript|file|about|blob):/i.test(url)) return '';
+    if (url.startsWith('/')) {
+        return (url.startsWith('//') || url.startsWith('/\\')) ? '' : url;
+    }
+    if (/^www\./i.test(url)) url = 'https://' + url;
+    if (!/^https?:\/\//i.test(url)) return '';
+    try {
+        const parsed = new URL(url);
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+                || !parsed.hostname
+                || parsed.username
+                || parsed.password) {
+            return '';
+        }
+        return parsed.href;
+    } catch {
+        return '';
+    }
+}
+
+function noticeHostMatches(host, domains) {
+    return domains.some((d) => host === d || host.endsWith('.' + d));
+}
+
+function extractFirstNoticeUrl(text) {
+    if (typeof text !== 'string' || !text) return '';
+    const m = text.match(/(?:https?:\/\/|www\.)[^\s<>"']+/i);
+    return m ? normalizeSafeNoticeUrl(m[0]) : '';
+}
+
+function detectNoticeLinkMeta(safeUrl, customLabel) {
+    const cleanCustom = typeof customLabel === 'string' ? customLabel.trim() : '';
+    let kind = 'external';
+    let label = 'Abrir enlace';
+    let shortLabel = 'Abrir';
+
+    let host = '';
+    let path = '';
+    if (safeUrl && !safeUrl.startsWith('/')) {
+        try {
+            const parsed = new URL(safeUrl);
+            host = (parsed.hostname || '').toLowerCase();
+            path = (parsed.pathname || '').toLowerCase();
+        } catch {
+            host = '';
+        }
+    }
+
+    if (safeUrl.startsWith('/') || noticeHostMatches(host, ['don-rutero.onrender.com'])) {
+        kind = 'donrutero';
+        label = 'Abrir en Don Rutero';
+        shortLabel = 'Ir';
+    } else if (noticeHostMatches(host, ['facebook.com', 'fb.com', 'fb.watch', 'fb.me'])) {
+        kind = 'facebook';
+        label = 'Ver en Facebook';
+        shortLabel = 'Facebook';
+    } else if (noticeHostMatches(host, ['instagram.com', 'instagr.am'])) {
+        kind = 'instagram';
+        label = 'Ver en Instagram';
+        shortLabel = 'Instagram';
+    } else if (noticeHostMatches(host, ['tiktok.com'])) {
+        kind = 'tiktok';
+        label = 'Ver en TikTok';
+        shortLabel = 'TikTok';
+    } else if (noticeHostMatches(host, ['youtube.com', 'youtu.be'])) {
+        kind = 'youtube';
+        label = 'Ver en YouTube';
+        shortLabel = 'YouTube';
+    } else if (noticeHostMatches(host, ['x.com', 'twitter.com'])) {
+        kind = 'x';
+        label = 'Ver en X';
+        shortLabel = 'Ver X';
+    } else if (noticeHostMatches(host, ['wa.me', 'whatsapp.com'])) {
+        kind = 'whatsapp';
+        label = 'Abrir en WhatsApp';
+        shortLabel = 'WhatsApp';
+    } else if (noticeHostMatches(host, ['t.me', 'telegram.me'])) {
+        kind = 'telegram';
+        label = 'Abrir en Telegram';
+        shortLabel = 'Telegram';
+    } else if (noticeHostMatches(host, ['maps.app.goo.gl'])
+            || (noticeHostMatches(host, ['google.com']) && path.startsWith('/maps'))
+            || host.startsWith('maps.google.')) {
+        kind = 'maps';
+        label = 'Ver en Google Maps';
+        shortLabel = 'Maps';
+    } else if (noticeHostMatches(host, ['paypal.me', 'paypal.com', 'ko-fi.com', 'buymeacoffee.com'])) {
+        kind = 'donate';
+        label = 'Apoyar / Donar';
+        shortLabel = 'Apoyar';
+    }
+
+    return {
+        kind,
+        label: cleanCustom || label,
+        shortLabel: cleanCustom && cleanCustom.length <= 16 ? cleanCustom : shortLabel,
+        isInternal: safeUrl.startsWith('/')
+    };
+}
+
+function formatNoticeBodyHtml(rawBody) {
+    const text = String(rawBody || '');
+    const regex = /(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+    let out = '';
+    let lastIdx = 0;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+        if (match.index > lastIdx) {
+            out += escapeUserHtml(text.slice(lastIdx, match.index));
+        }
+        const rawToken = match[0];
+        const safeUrl = normalizeSafeNoticeUrl(rawToken);
+        const trimmedRaw = rawToken.replace(/[),.;!?]+$/, '');
+        const trailingPunct = rawToken.slice(trimmedRaw.length);
+        if (safeUrl) {
+            out += `<a class="live-notice-inline-link" href="${escapeUserHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeUserHtml(trimmedRaw)}</a>${escapeUserHtml(trailingPunct)}`;
+        } else {
+            out += escapeUserHtml(rawToken);
+        }
+        lastIdx = regex.lastIndex;
+    }
+    if (lastIdx < text.length) {
+        out += escapeUserHtml(text.slice(lastIdx));
+    }
+    return out;
+}
+
+function stripUrlsForBanner(text) {
+    return String(text || '').replace(/(?:https?:\/\/|www\.)[^\s<>"']+/gi, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 function updateNotificationsBadgeAndFeed() {
     const badge = document.getElementById('notif-badge');
     const liveList = document.getElementById('notifications-live-list');
@@ -5594,8 +5729,17 @@ function updateNotificationsBadgeAndFeed() {
                 const isAuto = n.origin === 'auto_comunidad';
                 const sev = n.severity === 'danger' ? 'danger' : (n.severity === 'warning' ? 'warning' : 'info');
                 const tag = isAuto ? `Comunidad · ${Number(n.reportCount || 3)} reportes` : 'Aviso Don Rutero';
+                const allowLinks = !isAuto;
+                const noticeUrl = allowLinks ? (normalizeSafeNoticeUrl(n.actionUrl || '') || extractFirstNoticeUrl(n.body)) : '';
+                const linkMeta = noticeUrl ? detectNoticeLinkMeta(noticeUrl, n.actionLabel) : null;
+                const actionLinkHtml = noticeUrl
+                    ? `<a class="btn-notice-link kind-${escapeUserHtml(linkMeta.kind)}" href="${escapeUserHtml(noticeUrl)}"${linkMeta.isInternal ? '' : ' target="_blank" rel="noopener noreferrer"'}>${escapeUserHtml(linkMeta.label)} ↗</a>`
+                    : '';
                 const clearBtn = isAuto
                     ? `<button type="button" class="btn-pulse-clear" onclick="confirmNoticeClearFromUi(${Number(n.id)})">Ya está todo bien${Number(n.clearCount || 0) > 0 ? ` (${Number(n.clearCount)}/2)` : ''}</button>`
+                    : '';
+                const actionsHtml = (actionLinkHtml || clearBtn)
+                    ? `<div class="live-notice-actions">${actionLinkHtml}${clearBtn}</div>`
                     : '';
                 return `
                     <div class="live-notice-card sev-${sev}">
@@ -5604,8 +5748,8 @@ function updateNotificationsBadgeAndFeed() {
                             <span class="live-notice-zone">${escapeUserHtml(n.zoneLabel || 'Mazatlán')}</span>
                         </div>
                         <h4 class="live-notice-title">${escapeUserHtml(n.title)}</h4>
-                        <p class="live-notice-body">${escapeUserHtml(n.body)}</p>
-                        ${clearBtn ? `<div class="live-notice-actions">${clearBtn}</div>` : ''}
+                        <p class="live-notice-body">${allowLinks ? formatNoticeBodyHtml(n.body) : escapeUserHtml(n.body)}</p>
+                        ${actionsHtml}
                     </div>
                 `;
             }).join('');
@@ -5641,6 +5785,7 @@ function renderCityLiveBanner() {
     const banner = document.getElementById('city-live-banner');
     const badgeEl = document.getElementById('city-live-banner-badge');
     const textEl = document.getElementById('city-live-banner-text');
+    const linkEl = document.getElementById('city-live-banner-link');
     if (!banner || !textEl) return;
 
     const candidate = PulseState.activeNotices.find((n) => n.pinBanner && !PulseState.dismissedBannerIds.has(Number(n.id)));
@@ -5653,7 +5798,29 @@ function renderCityLiveBanner() {
     if (badgeEl) {
         badgeEl.textContent = candidate.origin === 'auto_comunidad' ? 'BLOQUEO' : 'AVISO';
     }
-    textEl.textContent = `${candidate.title}: ${candidate.body}`;
+    const allowBannerLink = candidate.origin !== 'auto_comunidad';
+    const bannerUrl = allowBannerLink ? (normalizeSafeNoticeUrl(candidate.actionUrl || '') || extractFirstNoticeUrl(candidate.body)) : '';
+    const cleanBody = bannerUrl ? (stripUrlsForBanner(candidate.body) || candidate.body) : candidate.body;
+    textEl.textContent = `${candidate.title}: ${cleanBody}`;
+    if (linkEl) {
+        if (bannerUrl) {
+            const meta = detectNoticeLinkMeta(bannerUrl, candidate.actionLabel);
+            linkEl.href = bannerUrl;
+            linkEl.textContent = `${meta.shortLabel} ↗`;
+            linkEl.title = meta.label;
+            if (meta.isInternal) {
+                linkEl.removeAttribute('target');
+                linkEl.removeAttribute('rel');
+            } else {
+                linkEl.setAttribute('target', '_blank');
+                linkEl.setAttribute('rel', 'noopener noreferrer');
+            }
+            linkEl.style.display = 'inline-flex';
+        } else {
+            linkEl.style.display = 'none';
+            linkEl.removeAttribute('href');
+        }
+    }
     banner.dataset.noticeId = String(candidate.id);
     banner.style.display = 'flex';
 }

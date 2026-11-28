@@ -3412,7 +3412,8 @@ body:has(.sidebar.collapsed) .leaflet-top.leaflet-left {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.city-live-action {
+.city-live-action,
+.city-live-link {
     border: 1px solid var(--border);
     background: #ffffff;
     color: var(--text-primary);
@@ -3422,6 +3423,15 @@ body:has(.sidebar.collapsed) .leaflet-top.leaflet-left {
     border-radius: 7px;
     cursor: pointer;
     flex-shrink: 0;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.city-live-link {
+    background: #EFF6FF;
+    border-color: #93C5FD;
+    color: #1D4ED8;
 }
 .city-live-close {
     border: none;
@@ -3675,8 +3685,32 @@ body:has(.sidebar.collapsed) .city-live-banner {
     color: var(--text-muted);
 }
 .live-notice-title { margin: 0; font-size: 0.84rem; font-weight: 800; color: var(--text-primary); }
-.live-notice-body { margin: 0; font-size: 0.76rem; color: var(--text-secondary); line-height: 1.38; }
-.live-notice-actions { margin-top: 4px; display: flex; justify-content: flex-end; }
+.live-notice-body { margin: 0; font-size: 0.76rem; color: var(--text-secondary); line-height: 1.38; overflow-wrap: anywhere; }
+.live-notice-inline-link { color: #1D4ED8; font-weight: 600; text-decoration: underline; word-break: break-word; }
+.live-notice-actions { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.btn-notice-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid #93C5FD;
+    background: #EFF6FF;
+    color: #1D4ED8;
+    font-size: 0.73rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.btn-notice-link:hover { opacity: 0.92; transform: translateY(-1px); }
+.btn-notice-link.kind-facebook { background: #1877F2; border-color: #1877F2; color: #FFFFFF; }
+.btn-notice-link.kind-instagram { background: #E1306C; border-color: #E1306C; color: #FFFFFF; }
+.btn-notice-link.kind-youtube { background: #DC2626; border-color: #DC2626; color: #FFFFFF; }
+.btn-notice-link.kind-whatsapp { background: #16A34A; border-color: #16A34A; color: #FFFFFF; }
+.btn-notice-link.kind-tiktok { background: #111827; border-color: #111827; color: #FFFFFF; }
+.btn-notice-link.kind-maps { background: #0F766E; border-color: #0F766E; color: #FFFFFF; }
+.btn-notice-link.kind-donate { background: #D97706; border-color: #D97706; color: #FFFFFF; }
 .btn-pulse-clear {
     padding: 4px 10px;
     border-radius: 7px;

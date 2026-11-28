@@ -507,11 +507,14 @@ public class AdminController {
             Integer durationHours = (body.get("durationHours") instanceof Number n) ? n.intValue() : 24;
             Double lat = (body.get("latitude") instanceof Number n) ? n.doubleValue() : null;
             Double lng = (body.get("longitude") instanceof Number n) ? n.doubleValue() : null;
+            String actionUrl = body.get("actionUrl") != null ? String.valueOf(body.get("actionUrl")) : null;
+            String actionLabel = body.get("actionLabel") != null ? String.valueOf(body.get("actionLabel")) : null;
             String adminUser = authentication != null ? authentication.getName() : "admin";
 
             return ResponseEntity.status(HttpStatus.CREATED).body(
                     communityPulseService.createAdminNotice(
-                            title, msg, severity, zoneLabel, pinBanner, durationHours, lat, lng, adminUser
+                            title, msg, severity, zoneLabel, pinBanner, durationHours, lat, lng,
+                            actionUrl, actionLabel, adminUser
                     )
             );
         } catch (IllegalArgumentException e) {

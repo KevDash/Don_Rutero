@@ -144,14 +144,30 @@ public class CommunityPulseService {
                     active BOOLEAN NOT NULL DEFAULT TRUE,
                     latitude DOUBLE,
                     longitude DOUBLE,
+                    action_url VARCHAR(500),
+                    action_label VARCHAR(80),
                     created_by VARCHAR(60),
                     created_at_ms BIGINT NOT NULL,
                     updated_at_ms BIGINT NOT NULL,
                     expires_at_ms BIGINT
                 )
                 """);
+            ensureNoticeOptionalColumn("action_url", "VARCHAR(500)");
+            ensureNoticeOptionalColumn("action_label", "VARCHAR(80)");
         } catch (Exception e) {
             log.warn("No se pudo verificar/crear tabla service_notices: {}", e.getMessage());
+        }
+    }
+
+    private void ensureNoticeOptionalColumn(String columnName, String columnDefinition) {
+        try {
+            jdbcTemplate.execute("SELECT " + columnName + " FROM service_notices LIMIT 0");
+        } catch (Exception missing) {
+            try {
+                jdbcTemplate.execute("ALTER TABLE service_notices ADD COLUMN " + columnName + " " + columnDefinition);
+            } catch (Exception altErr) {
+                log.debug("Omitiendo alter de columna {} en service_notices: {}", columnName, altErr.getMessage());
+            }
         }
     }
 
@@ -369,7 +385,7 @@ public class CommunityPulseService {
                     bucket.noticeId = insertNotice(
                             bucket.zoneKey, bucket.zoneLabel, null, title, body, severity,
                             "auto_comunidad", distinctReporters, bucket.clearConfirmers.size(),
-                            pinBanner, bucket.latitude, bucket.longitude,
+                            pinBanner, bucket.latitude, bucket.longitude, null, null,
                             "comunidad", now, now + DEFAULT_AUTO_NOTICE_TTL_MS
                     );
                     escalatedNow = true;
@@ -529,6 +545,13 @@ public class CommunityPulseService {
         m.put("latitude", rs.wasNull() ? null : lat);
         double lng = rs.getDouble("longitude");
         m.put("longitude", rs.wasNull() ? null : lng);
+        try {
+            m.put("actionUrl", rs.getString("action_url"));
+            m.put("actionLabel", rs.getString("action_label"));
+        } catch (java.sql.SQLException ignore) {
+            m.put("actionUrl", null);
+            m.put("actionLabel", null);
+        }
         m.put("createdBy", rs.getString("created_by"));
         m.put("createdAtMs", rs.getLong("created_at_ms"));
         m.put("updatedAtMs", rs.getLong("updated_at_ms"));
@@ -602,6 +625,24 @@ public class CommunityPulseService {
             Double lat,
             Double lng,
             String adminUsername) {
+        return createAdminNotice(
+                rawTitle, rawBody, rawSeverity, rawZoneLabel,
+                pinBanner, durationHours, lat, lng, null, null, adminUsername
+        );
+    }
+
+    public Map<String, Object> createAdminNotice(
+            String rawTitle,
+            String rawBody,
+            String rawSeverity,
+            String rawZoneLabel,
+            boolean pinBanner,
+            Integer durationHours,
+            Double lat,
+            Double lng,
+            String rawActionUrl,
+            String rawActionLabel,
+            String adminUsername) {
 
         String title = sanitizeText(rawTitle, 150, "");
         String body = sanitizeText(rawBody, 550, "");
@@ -621,6 +662,8 @@ public class CommunityPulseService {
 
         Double safeLat = (lat != null && Double.isFinite(lat)) ? lat : null;
         Double safeLng = (lng != null && Double.isFinite(lng)) ? lng : null;
+        String actionUrl = sanitizeActionUrl(rawActionUrl);
+        String actionLabel = deriveActionLabel(actionUrl, rawActionLabel);
 
         Long id = insertNotice(
                 zoneKey.isBlank() ? null : zoneKey,
@@ -635,6 +678,8 @@ public class CommunityPulseService {
                 pinBanner,
                 safeLat,
                 safeLng,
+                actionUrl,
+                actionLabel,
                 sanitizeText(adminUsername, 60, "admin"),
                 now,
                 expiresAt
@@ -954,16 +999,16 @@ public class CommunityPulseService {
             String zoneKey, String zoneLabel, Long routeId,
             String title, String body, String severity, String origin,
             int reportCount, int clearCount, boolean pinBanner,
-            Double lat, Double lng, String createdBy,
-            long nowMs, Long expiresAtMs) {
+            Double lat, Double lng, String actionUrl, String actionLabel,
+            String createdBy, long nowMs, Long expiresAtMs) {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbcTemplate.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO service_notices
                 (zone_key, zone_label, route_id, title, body, severity, origin,
                  report_count, clear_count, pin_banner, active, latitude, longitude,
-                 created_by, created_at_ms, updated_at_ms, expires_at_ms)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?, ?)
+                 action_url, action_label, created_by, created_at_ms, updated_at_ms, expires_at_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, zoneKey);
             ps.setString(2, zoneLabel);
@@ -977,14 +1022,134 @@ public class CommunityPulseService {
             ps.setBoolean(10, pinBanner);
             if (lat != null) ps.setDouble(11, lat); else ps.setNull(11, java.sql.Types.DOUBLE);
             if (lng != null) ps.setDouble(12, lng); else ps.setNull(12, java.sql.Types.DOUBLE);
-            ps.setString(13, createdBy);
-            ps.setLong(14, nowMs);
-            ps.setLong(15, nowMs);
-            if (expiresAtMs != null) ps.setLong(16, expiresAtMs); else ps.setNull(16, java.sql.Types.BIGINT);
+            if (actionUrl != null) ps.setString(13, actionUrl); else ps.setNull(13, java.sql.Types.VARCHAR);
+            if (actionLabel != null) ps.setString(14, actionLabel); else ps.setNull(14, java.sql.Types.VARCHAR);
+            ps.setString(15, createdBy);
+            ps.setLong(16, nowMs);
+            ps.setLong(17, nowMs);
+            if (expiresAtMs != null) ps.setLong(18, expiresAtMs); else ps.setNull(18, java.sql.Types.BIGINT);
             return ps;
         }, kh);
         Number key = kh.getKey();
         return key != null ? key.longValue() : null;
+    }
+
+    private String sanitizeActionUrl(String rawUrl) {
+        if (rawUrl == null) return null;
+        String clean = rawUrl.trim();
+        if (clean.isEmpty()) return null;
+        if (clean.length() > 500) {
+            throw new IllegalArgumentException("El enlace del aviso excede 500 caracteres.");
+        }
+        for (int i = 0; i < clean.length(); i++) {
+            char ch = clean.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw new IllegalArgumentException("El enlace contiene caracteres de control inválidos.");
+            }
+        }
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("javascript:") || lower.startsWith("data:")
+                || lower.startsWith("vbscript:") || lower.startsWith("file:")
+                || lower.startsWith("about:") || lower.startsWith("blob:")) {
+            throw new IllegalArgumentException("Tipo de enlace no permitido por seguridad.");
+        }
+        if (clean.contains(" ") || clean.contains("\\") || clean.contains("<") || clean.contains(">")
+                || clean.contains("\"") || clean.contains("'")) {
+            throw new IllegalArgumentException("El enlace contiene espacios o caracteres inválidos.");
+        }
+        if (clean.startsWith("/")) {
+            if (clean.startsWith("//") || clean.startsWith("/\\")) {
+                throw new IllegalArgumentException("Ruta interna inválida.");
+            }
+            return clean;
+        }
+        String candidate = clean;
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            if (!clean.contains(".") || clean.contains(":")) {
+                throw new IllegalArgumentException("El enlace del aviso debe ser una URL válida (https://... o http://...).");
+            }
+            candidate = "https://" + clean;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(candidate);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            String host = uri.getHost();
+            if ((!"http".equals(scheme) && !"https".equals(scheme))
+                    || host == null || host.isBlank()
+                    || (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty())) {
+                throw new IllegalArgumentException("El enlace del aviso debe ser una URL válida (https://... o http://...).");
+            }
+            return uri.toASCIIString();
+        } catch (IllegalArgumentException ex) {
+            if (ex.getMessage() != null && (ex.getMessage().startsWith("El enlace")
+                    || ex.getMessage().startsWith("Tipo de enlace")
+                    || ex.getMessage().startsWith("Ruta interna"))) {
+                throw ex;
+            }
+            throw new IllegalArgumentException("El enlace del aviso debe ser una URL válida (https://... o http://...).");
+        }
+    }
+
+    private boolean matchesHost(String host, String... domains) {
+        for (String d : domains) {
+            if (host.equals(d) || host.endsWith("." + d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String deriveActionLabel(String safeUrl, String rawLabel) {
+        if (safeUrl == null) return null;
+        String explicit = sanitizeText(rawLabel, 80, "");
+        if (!explicit.isBlank()) {
+            return explicit;
+        }
+        if (safeUrl.startsWith("/")) {
+            return "Abrir en Don Rutero";
+        }
+        String host = "";
+        String path = "";
+        try {
+            java.net.URI uri = java.net.URI.create(safeUrl);
+            host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+        } catch (IllegalArgumentException ignored) {
+            return "Abrir enlace";
+        }
+        if (matchesHost(host, "facebook.com", "fb.com", "fb.watch", "fb.me")) {
+            return "Ver en Facebook";
+        }
+        if (matchesHost(host, "instagram.com", "instagr.am")) {
+            return "Ver en Instagram";
+        }
+        if (matchesHost(host, "tiktok.com")) {
+            return "Ver en TikTok";
+        }
+        if (matchesHost(host, "youtube.com", "youtu.be")) {
+            return "Ver en YouTube";
+        }
+        if (matchesHost(host, "x.com", "twitter.com")) {
+            return "Ver en X";
+        }
+        if (matchesHost(host, "wa.me", "whatsapp.com")) {
+            return "Abrir en WhatsApp";
+        }
+        if (matchesHost(host, "t.me", "telegram.me")) {
+            return "Abrir en Telegram";
+        }
+        if (matchesHost(host, "maps.app.goo.gl")
+                || (matchesHost(host, "google.com") && path.startsWith("/maps"))
+                || host.startsWith("maps.google.")) {
+            return "Ver en Google Maps";
+        }
+        if (matchesHost(host, "paypal.me", "paypal.com", "ko-fi.com", "buymeacoffee.com")) {
+            return "Apoyar / Donar";
+        }
+        if (matchesHost(host, "don-rutero.onrender.com")) {
+            return "Abrir en Don Rutero";
+        }
+        return "Abrir enlace";
     }
 
     private Map<String, Object> getNoticeById(Long id) {
