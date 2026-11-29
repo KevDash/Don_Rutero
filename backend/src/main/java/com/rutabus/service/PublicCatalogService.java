@@ -1,5 +1,7 @@
 package com.rutabus.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rutabus.entity.Route;
 import com.rutabus.entity.RouteCoordinate;
 import com.rutabus.entity.RouteStop;
@@ -12,10 +14,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.*;
+import java.util.zip.CRC32;
+import java.util.zip.GZIPOutputStream;
 
 @Service
 public class PublicCatalogService {
+
+    public record BootstrapSnapshot(Map<String, Object> payload, byte[] rawJson, byte[] gzipJson, String etag) {
+    }
 
     @Autowired
     private RouteRepository routeRepository;
@@ -29,16 +38,23 @@ public class PublicCatalogService {
     @Autowired
     private RouteStopRepository routeStopRepository;
 
-    private volatile Map<String, Object> cachedBootstrap;
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private volatile BootstrapSnapshot cachedSnapshot;
 
     public Map<String, Object> getBootstrapPayload() {
-        Map<String, Object> snapshot = this.cachedBootstrap;
+        return getBootstrapSnapshot().payload();
+    }
+
+    public BootstrapSnapshot getBootstrapSnapshot() {
+        BootstrapSnapshot snapshot = this.cachedSnapshot;
         if (snapshot != null) {
             return snapshot;
         }
         synchronized (this) {
-            if (this.cachedBootstrap != null) {
-                return this.cachedBootstrap;
+            if (this.cachedSnapshot != null) {
+                return this.cachedSnapshot;
             }
             List<Route> activeRoutes = new ArrayList<>(routeRepository.findByActiveTrue());
             activeRoutes.sort(Comparator.comparing(Route::getId));
@@ -75,12 +91,38 @@ public class PublicCatalogService {
             payload.put("stopIdsByRoute", stopIdsByRoute);
 
             Map<String, Object> immutable = Collections.unmodifiableMap(payload);
-            this.cachedBootstrap = immutable;
-            return immutable;
+            byte[] rawJson = serializeJson(immutable);
+            byte[] gzipJson = gzipBytes(rawJson);
+
+            CRC32 crc = new CRC32();
+            crc.update(rawJson);
+            String etag = "\"bs-" + rawJson.length + "-" + Long.toHexString(crc.getValue()) + "\"";
+
+            BootstrapSnapshot built = new BootstrapSnapshot(immutable, rawJson, gzipJson, etag);
+            this.cachedSnapshot = built;
+            return built;
         }
     }
 
+    private byte[] serializeJson(Map<String, Object> payload) {
+        try {
+            return objectMapper.writeValueAsBytes(payload);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("No se pudo serializar el catálogo bootstrap.", e);
+        }
+    }
+
+    private byte[] gzipBytes(byte[] raw) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(1024, raw.length / 4));
+        try (GZIPOutputStream gzip = new GZIPOutputStream(baos)) {
+            gzip.write(raw);
+        } catch (IOException e) {
+            throw new IllegalStateException("No se pudo comprimir GZIP el catálogo bootstrap.", e);
+        }
+        return baos.toByteArray();
+    }
+
     public void invalidateCache() {
-        this.cachedBootstrap = null;
+        this.cachedSnapshot = null;
     }
 }

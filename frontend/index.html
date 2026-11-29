@@ -6,6 +6,13 @@
     <title>Don Rutero — Rutas de Camiones de Mazatlán</title>
     <meta name="description" content="Consulta las rutas de camiones y transporte público de Mazatlán, Sinaloa. Encuentra paradas, precios y frecuencias en tiempo real.">
     <link rel="icon" type="image/svg+xml" href="assets/icono_esquina.svg">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#E84A27">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Don Rutero">
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
     
     <!-- Leaflet CSS + MarkerCluster -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -639,6 +646,13 @@
                     <img src="assets/icons/ui_candado_check.svg" alt="">
                 </div>
                 <span class="menu-item-label">Aviso de privacidad</span>
+            </div>
+
+            <div id="menu-install-pwa-btn" class="menu-item" role="button" tabindex="0" style="display: none;">
+                <div class="menu-item-icon">
+                    <img src="assets/icons/ui_camion.svg" alt="">
+                </div>
+                <span class="menu-item-label">Instalar app en dispositivo</span>
             </div>
 
             <div id="menu-donate-btn" class="menu-item menu-item-donate" role="button" tabindex="0">

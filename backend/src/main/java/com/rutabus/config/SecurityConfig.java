@@ -69,8 +69,8 @@ public class SecurityConfig {
                 ));
             })
             .authorizeHttpRequests(auth -> auth
-                // Recursos estáticos del Frontend
-                .requestMatchers("/", "/index.html", "/admin.html", "/sw.js", "/css/**", "/js/**", "/assets/**", "/favicon.ico").permitAll()
+                // Recursos estáticos del Frontend y PWA
+                .requestMatchers("/", "/index.html", "/admin.html", "/manifest.json", "/sw.js", "/css/**", "/js/**", "/assets/**", "/favicon.ico", "/apple-touch-icon.png").permitAll()
                 // Gestión de cuenta requiere usuario autenticado
                 .requestMatchers("/api/auth/change-password", "/api/auth/profile", "/api/auth/account").authenticated()
                 // Rutas públicas de autenticación, catálogo, tráfico y pulso comunitario

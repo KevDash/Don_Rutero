@@ -3831,3 +3831,25 @@ body:has(.sidebar.collapsed) .city-live-banner {
         display: none !important;
     }
 }
+
+.service-schedule-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+.service-schedule-banner.is-closing {
+    background: #FFFBEB;
+    border: 1px solid #FCD34D;
+    color: #92400E;
+}
+.service-schedule-banner.is-closed {
+    background: #FEF2F2;
+    border: 1px solid #FCA5A5;
+    color: #991B1B;
+}

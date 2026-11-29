@@ -563,6 +563,18 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     }
 
     document.getElementById('detail-desc').textContent = route.description || '';
+    const detailDescEl = document.getElementById('detail-desc');
+    let detailNightEl = document.getElementById('detail-schedule-alert');
+    if (!detailNightEl && detailDescEl && detailDescEl.parentNode) {
+        detailNightEl = document.createElement('div');
+        detailNightEl.id = 'detail-schedule-alert';
+        detailDescEl.parentNode.insertBefore(detailNightEl, detailDescEl.nextSibling);
+    }
+    if (detailNightEl) {
+        const nightHtml = formatNightScheduleBannerHtml(getMazatlanServiceScheduleNotice());
+        detailNightEl.innerHTML = nightHtml;
+        detailNightEl.style.display = nightHtml ? 'block' : 'none';
+    }
     const routeCoords = Array.isArray(coords) ? coords : (route.coordinatesList || []);
     updateDetailPulseActions(route, routeStops, routeCoords);
 
@@ -2544,6 +2556,7 @@ function calculateTripRoute() {
         window._tripComputedOptions = combined;
 
         let html = '';
+        html += formatNightScheduleBannerHtml(getMazatlanServiceScheduleNotice());
         html += formatTripTrafficSummaryHtml();
         if (directWalkDist <= 350) {
             html += `
@@ -4171,7 +4184,7 @@ const menuContentData = {
     'faq': {
         title: 'Preguntas Frecuentes (FAQ)',
         icon: 'assets/icons/ui_campana.svg',
-        body: '• ¿Cuántas rutas tiene Don Rutero?\nContamos con 27 rutas trazadas calle por calle y más de 420 paradas verificadas en colonias, Centro, Zona Dorada, Cerritos y vialidades principales de Mazatlán.\n\n• ¿Cuánto cuesta el pasaje?\nTarifa general: entre $13.00 y $16.00 MXN según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: $3.50 MXN presentando credencial vigente o TIIE. Puedes alternar entre Normal y Estudiante directo en la app.\n\n• ¿Qué hago si no hay un camión directo?\nEn la pestaña "¿Cómo Llego?" el planificador busca también combinaciones con transbordo e indica exactamente en qué parada bajar y abordar el segundo camión.\n\n• ¿Cómo funciona la capa de tráfico y los tiempos estimados?\nPuedes activar el botón "Tráfico" sobre el mapa para ver el flujo en las principales avenidas de Mazatlán (fluido, moderado o lento) y ajustar los minutos estimados del viaje.\n\n• ¿Para qué sirve "¡Vi pasar uno!"?\nSi acabas de ver pasar un camión, tócalo en el detalle de la ruta. Queda marcado en el mapa durante 15 minutos con distancia aproximada respecto a tu parada.\n\n• ¿Cómo funcionan los reportes de bloqueos e incidentes ("3 similares = Alerta")?\nEn la campana de Avisos puedes reportar bloqueos, accidentes, obras, inundaciones, desvíos o escribir otro incidente y su avenida o colonia. Para evitar falsas alarmas, la alerta pública solo se activa cuando 3 usuarios coinciden en el mismo incidente y zona (o usan "+1 Yo igual"), y se retira cuando 2 usuarios confirman "Ya está todo bien".\n\n• ¿Necesito iniciar sesión con Google para usar la app?\nNo. Todas las rutas, paradas, Guías, el planificador y "Voy a bordo" funcionan sin cuenta. Iniciar sesión con Google es opcional, gratuito, en un clic y sin contraseñas.\n\n• ¿Qué pasó con las cuentas creadas antes de activar Google?\nSe reiniciaron las cuentas de prueba de la etapa Beta inicial. Si ya habías entrado antes, solo vuelve a iniciar sesión con tu cuenta de Google y podrás cambiar tu nombre de usuario en tu perfil cuando quieras.\n\n• ¿A qué hora pasan los camiones?\nLa mayoría inicia alrededor de las 5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos según la ruta.'
+        body: '• ¿Cuántas rutas tiene Don Rutero?\nContamos con 38 rutas trazadas calle por calle y más de 470 paradas verificadas en colonias, Centro, Zona Dorada, Cerritos y vialidades principales de Mazatlán.\n\n• ¿Cuánto cuesta el pasaje?\nTarifa general: entre $13.00 y $16.00 MXN según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: $3.50 MXN presentando credencial vigente o TIIE. Puedes alternar entre Normal y Estudiante directo en la app.\n\n• ¿Qué hago si no hay un camión directo?\nEn la pestaña "¿Cómo Llego?" el planificador busca también combinaciones con transbordo e indica exactamente en qué parada bajar y abordar el segundo camión.\n\n• ¿Cómo funciona la capa de tráfico y los tiempos estimados?\nPuedes activar el botón "Tráfico" sobre el mapa para ver el flujo en las principales avenidas de Mazatlán (fluido, moderado o lento) y ajustar los minutos estimados del viaje.\n\n• ¿Para qué sirve "¡Vi pasar uno!"?\nSi acabas de ver pasar un camión, tócalo en el detalle de la ruta. Queda marcado en el mapa durante 15 minutos con distancia aproximada respecto a tu parada.\n\n• ¿Cómo funcionan los reportes de bloqueos e incidentes ("3 similares = Alerta")?\nEn la campana de Avisos puedes reportar bloqueos, accidentes, obras, inundaciones, desvíos o escribir otro incidente y su avenida o colonia. Para evitar falsas alarmas, la alerta pública solo se activa cuando 3 usuarios coinciden en el mismo incidente y zona (o usan "+1 Yo igual"), y se retira cuando 2 usuarios confirman "Ya está todo bien".\n\n• ¿Necesito iniciar sesión con Google para usar la app?\nNo. Todas las rutas, paradas, Guías, el planificador y "Voy a bordo" funcionan sin cuenta. Iniciar sesión con Google es opcional, gratuito, en un clic y sin contraseñas.\n\n• ¿Qué pasó con las cuentas creadas antes de activar Google?\nSe reiniciaron las cuentas de prueba de la etapa Beta inicial. Si ya habías entrado antes, solo vuelve a iniciar sesión con tu cuenta de Google y podrás cambiar tu nombre de usuario en tu perfil cuando quieras.\n\n• ¿A qué hora pasan los camiones?\nLa mayoría inicia alrededor de las 5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos según la ruta.'
     },
     'transporte_mzt': {
         title: 'Guía del Transporte en Mazatlán',
@@ -4181,7 +4194,7 @@ const menuContentData = {
     'acerca': {
         title: 'Acerca de Don Rutero',
         icon: 'assets/icons/ui_ubicacion.svg',
-        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy (Beta v1.0)?\n• Catálogo activo de 27 rutas y más de 420 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
+        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy (Beta v1.0)?\n• Catálogo activo de 38 rutas y más de 470 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
     },
     'terminos': {
         title: 'Términos de Uso',
@@ -6704,3 +6717,109 @@ window.confirmNoticeClearFromUi = confirmNoticeClearFromUi;
 window.confirmZoneClearFromUi = confirmZoneClearFromUi;
 
 
+
+// ----------------------------------------------------------
+// AVISO DE HORARIO NOCTURNO (MAZATLÁN, AMERICA/MAZATLAN) & PWA
+// ----------------------------------------------------------
+function getMazatlanClockMinutes() {
+    try {
+        const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+        if (isLocal) {
+            const param = new URLSearchParams(window.location.search).get('time');
+            if (param && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(param.trim())) {
+                const [hh, mm] = param.trim().split(':').map(Number);
+                return hh * 60 + mm;
+            }
+        }
+        const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'America/Mazatlan',
+            hour: 'numeric',
+            minute: 'numeric',
+            hour12: false
+        }).formatToParts(new Date());
+        const hour = Number(parts.find(p => p.type === 'hour')?.value || 12) % 24;
+        const minute = Number(parts.find(p => p.type === 'minute')?.value || 0);
+        return hour * 60 + minute;
+    } catch (_) {
+        const d = new Date();
+        return d.getHours() * 60 + d.getMinutes();
+    }
+}
+
+function getMazatlanServiceScheduleNotice() {
+    const mins = getMazatlanClockMinutes();
+    // Horario habitual en Mazatlán: ~5:30 AM (330 min) a ~10:30 PM (1350 min)
+    if (mins < 330 || mins >= 1350) {
+        return {
+            level: 'closed',
+            title: 'Horario habitual finalizado (5:30 AM – 10:30 PM)',
+            text: 'A esta hora es muy probable que la mayoría de los camiones ya no esté circulando en Mazatlán.'
+        };
+    }
+    if (mins >= 1290) {
+        return {
+            level: 'closing',
+            title: 'Últimas vueltas del día',
+            text: 'El servicio urbano suele concluir entre 9:30 PM y 10:30 PM; confirma antes de esperar mucho tiempo.'
+        };
+    }
+    return null;
+}
+
+function formatNightScheduleBannerHtml(notice) {
+    if (!notice) return '';
+    const cls = notice.level === 'closed' ? 'is-closed' : 'is-closing';
+    const icon = notice.level === 'closed' ? '⏰' : '⚠️';
+    return `<div class="service-schedule-banner ${cls}" role="status"><span aria-hidden="true">${icon}</span><div><strong>${escapeUserHtml(notice.title)}:</strong> ${escapeUserHtml(notice.text)}</div></div>`;
+}
+
+function setupPwaInstallAndServiceWorker() {
+    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(window.location.hostname))) {
+        navigator.serviceWorker.register('sw.js').catch((err) => {
+            console.warn('No se pudo registrar Service Worker PWA:', err);
+        });
+    }
+
+    let deferredPrompt = null;
+    const installBtn = document.getElementById('menu-install-pwa-btn');
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (installBtn) {
+            installBtn.style.display = 'flex';
+        }
+    });
+
+    if (installBtn) {
+        const triggerInstall = async () => {
+            if (!deferredPrompt) return;
+            deferredPrompt.prompt();
+            await deferredPrompt.userChoice.catch(() => {});
+            deferredPrompt = null;
+            installBtn.style.display = 'none';
+            const drawer = document.getElementById('main-menu-drawer');
+            const backdrop = document.getElementById('menu-backdrop');
+            if (drawer) drawer.classList.remove('open');
+            if (backdrop) backdrop.classList.remove('open');
+        };
+        installBtn.addEventListener('click', triggerInstall);
+        installBtn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                triggerInstall();
+            }
+        });
+    }
+
+    window.addEventListener('appinstalled', () => {
+        deferredPrompt = null;
+        if (installBtn) installBtn.style.display = 'none';
+        showToast('Don Rutero instalada en tu pantalla de inicio');
+    });
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupPwaInstallAndServiceWorker);
+} else {
+    setupPwaInstallAndServiceWorker();
+}
