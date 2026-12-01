@@ -1,6 +1,6 @@
 // Service Worker PWA (caché resiliente) + notificaciones persistentes de "Voy a bordo"
 
-const SHELL_CACHE = 'donrutero-shell-v1.1.0';
+const SHELL_CACHE = 'donrutero-shell-v1.1.1';
 const DATA_CACHE = 'donrutero-data-v1.1.0';
 
 const SHELL_ASSETS = [
@@ -22,7 +22,9 @@ const SHELL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
+      .then((cache) => Promise.allSettled(
+        SHELL_ASSETS.map((asset) => cache.add(asset))
+      ))
       .then(() => self.skipWaiting())
   );
 });

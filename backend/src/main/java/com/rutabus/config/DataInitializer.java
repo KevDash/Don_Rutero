@@ -21,6 +21,12 @@ public class DataInitializer implements CommandLineRunner {
     @Value("${ADMIN_DEFAULT_PASSWORD:}")
     private String adminDefaultPassword;
 
+    @Value("${app.seed.stops-enabled:true}")
+    private boolean seedStopsEnabled;
+
+    @Value("${app.seed.cleanup-legacy-stops:false}")
+    private boolean cleanupLegacyStops;
+
     @Autowired
     private UserRepository userRepository;
 
@@ -49,9 +55,14 @@ public class DataInitializer implements CommandLineRunner {
             userRepository.save(admin);
         }
 
-        // Limpia completa y carga del catálogo geográfico verificado desde el CSV
-        // oficial (79 lugares)
-        List<Stop> verifiedStops = Arrays.asList(
+        if (!seedStopsEnabled) {
+            return;
+        }
+
+        if (stopRepository.count() == 0) {
+            // Limpia completa y carga del catálogo geográfico verificado desde el CSV
+            // oficial (lugares únicos deduplicados por nombre)
+            List<Stop> verifiedStops = Arrays.asList(
                 new Stop(1L, "Hospital General de Mazatlán", 23.292307, -106.452427, "hospital", "Av. Óscar Pérez Escobosa #6505, 82124 Mazatlán"),
                 new Stop(2L, "Hospital ALHMA Medical Center", 23.259256, -106.443220, "hospital", "Av. Carlos Canseco 3735, Francisco Villa, 82127 Mazatlán"),
                 new Stop(3L, "Hospital Médica de la Ciudad", 23.270691, -106.452616, "hospital", "Blvd. Marina Mazatlan 2207, La Marina, 82100 Mazatlán"),
@@ -333,14 +344,21 @@ public class DataInitializer implements CommandLineRunner {
                 new Stop(400L, "Hospital Naval de Mazatlan", 23.234312, -106.424937, "hospital", ""),
                 new Stop(null, "Playa Brujas", 23.302280, -106.489240, "playa", "Playa Brujas, Cerritos, 82112 Mazatlán")
         );
-                List<Stop> existingStops = stopRepository.findAll();
-        for (Stop s : verifiedStops) {
-            boolean exists = existingStops.stream().anyMatch(ex -> ex.getName() != null && ex.getName().equals(s.getName()));
-            if (!exists) {
+            java.util.Map<String, Stop> deduplicatedStops = new java.util.LinkedHashMap<>();
+            for (Stop s : verifiedStops) {
+                if (s.getName() == null || s.getName().isBlank()) continue;
                 s.setId(null);
-                stopRepository.save(s);
+                deduplicatedStops.putIfAbsent(s.getName(), s);
             }
+            stopRepository.saveAll(deduplicatedStops.values());
+            System.out.println("✅ [DataInitializer] Catálogo base inicializado (" + deduplicatedStops.size() + " paradas únicas).");
         }
+
+        if (!cleanupLegacyStops) {
+            return;
+        }
+
+        List<Stop> existingStops = stopRepository.findAll();
 
         // Evitar duplicado de Centro de Convenciones (ya existe stop #95 "Mazatlán International Center (Centro de Convenciones)")
         existingStops.stream()
@@ -369,7 +387,7 @@ public class DataInitializer implements CommandLineRunner {
             }
         }
         
-        // Eliminar explícitamente las paradas defectuosas y duplicadas en 23.2329, -106.4062
+        // Eliminar explícitamente las paradas defectuosas y duplicadas en 23.2329, -106.4062 (solo bajo bandera legacy explícita)
         List<Long> faultyIds = Arrays.asList(
                 11L, 35L, 175L, 193L, 209L, 211L, 213L, 223L, 224L, 226L, 229L, 178L, 215L, 264L, 174L, 212L, 210L, 233L, 228L, 236L, 177L, 214L, 234L, 225L, 184L, 220L, 268L, 185L, 186L, 221L, 271L, 272L, 217L, 65L, 130L,
                 237L, 238L, 239L, 240L, 241L, 242L, 243L, 244L, 245L, 246L, 247L, 248L, 249L, 250L, 251L, 253L, 254L, 255L, 256L, 257L, 258L, 259L, 260L, 261L, 262L, 263L, 265L, 266L, 270L, 273L, 274L, 275L, 277L, 278L, 279L, 280L, 281L, 282L

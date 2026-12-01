@@ -2,6 +2,8 @@ package com.rutabus.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rutabus.entity.Route;
+import com.rutabus.repository.RouteRepository;
 import com.rutabus.security.JwtTokenProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,15 +43,41 @@ class PulseControllerIntegrationTest {
     @Autowired
     private JwtTokenProvider jwtTokenProvider;
 
+    @Autowired
+    private RouteRepository routeRepository;
+
     @Test
     void sightingIncidentAutoEscalateAndCommunityClearFlow() throws Exception {
-        // 1. Avistamiento de camión ("¡Vi pasar este camión!") con coordenadas de Mazatlán
+        Route r1 = new Route();
+        r1.setName("Sábalo Centro");
+        r1.setColor("#007BFF");
+        r1.setActive(true);
+        r1 = routeRepository.save(r1);
+
+        Route r2 = new Route();
+        r2.setName("Pradera Directo");
+        r2.setColor("#28A745");
+        r2.setActive(true);
+        r2 = routeRepository.save(r2);
+
+        // Ruta inexistente o inactiva debe rechazarse con 400 (anti-inyección de rutas falsas)
+        mockMvc.perform(post("/api/pulse/sightings")
+                        .with(req -> { req.setRemoteAddr("10.0.0.9"); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "routeId", 999999L,
+                                "routeName", "RUTA FALSA",
+                                "direction", "IDA"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 1. Avistamiento de camión ("¡Vi pasar este camión!") con coordenadas de Mazatlán y nombre oficial del catálogo
         mockMvc.perform(post("/api/pulse/sightings")
                         .with(req -> { req.setRemoteAddr("10.0.0.10"); return req; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "routeId", 1,
-                                "routeName", "Sábalo Centro",
+                                "routeId", r1.getId(),
+                                "routeName", "Nombre Alterado",
                                 "direction", "IDA",
                                 "stopName", "Acuario",
                                 "latitude", 23.2279,
@@ -57,21 +85,22 @@ class PulseControllerIntegrationTest {
                         ))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.summary.count", is(1)))
+                .andExpect(jsonPath("$.summary.routeName", is("Sábalo Centro")))
                 .andExpect(jsonPath("$.summary.stopName", is("Acuario")))
                 .andExpect(jsonPath("$.summary.latitude", closeTo(23.2279, 0.0001)))
                 .andExpect(jsonPath("$.summary.longitude", closeTo(-106.4275, 0.0001)));
 
         mockMvc.perform(get("/api/pulse/live"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.sightingsByRoute['1'].count", is(1)))
-                .andExpect(jsonPath("$.sightingsByRoute['1'].latitude", closeTo(23.2279, 0.0001)));
+                .andExpect(jsonPath("$.sightingsByRoute['" + r1.getId() + "'].count", is(1)))
+                .andExpect(jsonPath("$.sightingsByRoute['" + r1.getId() + "'].latitude", closeTo(23.2279, 0.0001)));
 
         // Coordenadas fuera de Mazatlán deben descartarse como null sin romper el reporte
         mockMvc.perform(post("/api/pulse/sightings")
                         .with(req -> { req.setRemoteAddr("10.0.0.11"); return req; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "routeId", 2,
+                                "routeId", r2.getId(),
                                 "routeName", "Pradera Directo",
                                 "direction", "VUELTA",
                                 "stopName", "",
@@ -420,5 +449,49 @@ class PulseControllerIntegrationTest {
         mockMvc.perform(get("/api/pulse/live"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.activeNotices[?(@.actionLabel == 'Ver en Facebook')]", hasSize(1)));
+    }
+
+    @Test
+    void clearingOrDismissingNoticePreservesOtherIncidentsInSameZone() throws Exception {
+        String adminToken = jwtTokenProvider.generateToken("admin", "ROLE_ADMIN");
+
+        // Crear un incidente pendiente en la zona "zona_mixta_test"
+        MvcResult incRes = mockMvc.perform(post("/api/pulse/incidents")
+                        .with(req -> { req.setRemoteAddr("10.0.20.1"); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "type", "inundacion",
+                                "zoneKey", "zona_mixta_test",
+                                "zoneLabel", "Zona Mixta Test",
+                                "description", "Charco profundo en crucero"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String incidentKey = objectMapper.readTree(incRes.getResponse().getContentAsString())
+                .get("incidentKey").asText();
+
+        // Publicar y luego retirar un aviso oficial en la misma zona
+        MvcResult noticeRes = mockMvc.perform(post("/api/admin/notices")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Aviso temporal zona mixta",
+                                "body", "Desvío breve por mantenimiento.",
+                                "severity", "info",
+                                "zoneLabel", "Zona Mixta Test",
+                                "pinBanner", false
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long noticeId = objectMapper.readTree(noticeRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(patch("/api/admin/notices/" + noticeId + "/dismiss")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        // El incidente comunitario distinto en la misma zona NO debe borrarse
+        mockMvc.perform(get("/api/pulse/live"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incidents[?(@.incidentKey == '" + incidentKey + "')]", hasSize(1)));
     }
 }

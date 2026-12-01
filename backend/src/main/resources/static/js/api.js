@@ -136,7 +136,13 @@ const Api = {
             headers: getAuthHeaders()
         });
         if (!response.ok) {
-            throw new Error('Sesión inválida o expirada');
+            const err = new Error(
+                (response.status === 401 || response.status === 403)
+                    ? 'Sesión inválida o expirada'
+                    : `Error temporal del servidor (${response.status})`
+            );
+            err.status = response.status;
+            throw err;
         }
         return await response.json();
     },

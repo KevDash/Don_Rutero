@@ -1,5 +1,7 @@
 package com.rutabus.service;
 
+import com.rutabus.entity.Route;
+import com.rutabus.repository.RouteRepository;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +65,9 @@ public class CommunityPulseService {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private RouteRepository routeRepository;
 
     private final AtomicLong incidentSeq = new AtomicLong(1);
 
@@ -177,8 +182,11 @@ public class CommunityPulseService {
         if (routeId == null || routeId <= 0) {
             throw new IllegalArgumentException("routeId inválido.");
         }
+        Route route = routeRepository.findById(routeId)
+                .filter(r -> Boolean.TRUE.equals(r.getActive()))
+                .orElseThrow(() -> new IllegalArgumentException("Ruta no encontrada o inactiva."));
         long now = System.currentTimeMillis();
-        String safeName = sanitizeText(routeName, 120, "Ruta #" + routeId);
+        String safeName = sanitizeText(route.getName(), 120, "Ruta #" + routeId);
         String safeDir = ("VUELTA".equalsIgnoreCase(direction) || "REGRESO".equalsIgnoreCase(direction))
                 ? "VUELTA" : "IDA";
         String safeStop = sanitizeText(stopName, 120, "");
@@ -571,7 +579,6 @@ public class CommunityPulseService {
         }
         Map<String, Object> row = rows.get(0);
         String origin = Objects.toString(row.get("origin"), "");
-        String zoneKey = Objects.toString(row.get("zoneKey"), "");
 
         if (!isAdmin && !"auto_comunidad".equals(origin)) {
             return Map.of(
@@ -582,7 +589,14 @@ public class CommunityPulseService {
         }
 
         String reporter = sanitizeText(reporterKey, 80, "anon");
-        Set<String> confirmers = noticeClearConfirmers.computeIfAbsent(noticeId, k -> ConcurrentHashMap.newKeySet());
+        int persistedClearCount = row.get("clearCount") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+        Set<String> confirmers = noticeClearConfirmers.computeIfAbsent(noticeId, k -> {
+            Set<String> seeded = ConcurrentHashMap.newKeySet();
+            for (int i = 0; i < persistedClearCount; i++) {
+                seeded.add("__persisted_clear_" + i);
+            }
+            return seeded;
+        });
         confirmers.add(reporter);
         int clearCount = confirmers.size();
         boolean cleared = isAdmin || clearCount >= COMMUNITY_CLEAR_THRESHOLD;
@@ -594,9 +608,7 @@ public class CommunityPulseService {
                     clearCount, now, noticeId
             );
             noticeClearConfirmers.remove(noticeId);
-            if (!zoneKey.isBlank()) {
-                activeIncidents.entrySet().removeIf(e -> e.getValue().zoneKey.equals(zoneKey));
-            }
+            unlinkIncidentBucketsByNoticeId(noticeId);
         } else {
             jdbcTemplate.update(
                     "UPDATE service_notices SET clear_count = ?, updated_at_ms = ? WHERE id = ?",
@@ -687,32 +699,28 @@ public class CommunityPulseService {
         return getNoticeById(id);
     }
 
+    private void unlinkIncidentBucketsByNoticeId(Long noticeId) {
+        if (noticeId == null) return;
+        activeIncidents.entrySet().removeIf(e -> Objects.equals(e.getValue().noticeId, noticeId));
+    }
+
     public boolean dismissNoticeAsAdmin(Long id) {
         long now = System.currentTimeMillis();
-        List<String> zones = jdbcTemplate.query(
-                "SELECT zone_key FROM service_notices WHERE id = ?",
-                (rs, i) -> rs.getString("zone_key"), id);
-        if (zones.isEmpty()) return false;
-        String zoneKey = Objects.toString(zones.get(0), "");
-        jdbcTemplate.update("UPDATE service_notices SET active = FALSE, updated_at_ms = ? WHERE id = ?", now, id);
+        int updated = jdbcTemplate.update(
+                "UPDATE service_notices SET active = FALSE, updated_at_ms = ? WHERE id = ?",
+                now, id
+        );
+        if (updated == 0) return false;
         noticeClearConfirmers.remove(id);
-        if (!zoneKey.isBlank()) {
-            activeIncidents.entrySet().removeIf(e -> e.getValue().zoneKey.equals(zoneKey));
-        }
+        unlinkIncidentBucketsByNoticeId(id);
         return true;
     }
 
     public boolean deleteNoticeAsAdmin(Long id) {
-        List<String> zones = jdbcTemplate.query(
-                "SELECT zone_key FROM service_notices WHERE id = ?",
-                (rs, i) -> rs.getString("zone_key"), id);
-        if (zones.isEmpty()) return false;
-        String zoneKey = Objects.toString(zones.get(0), "");
-        jdbcTemplate.update("DELETE FROM service_notices WHERE id = ?", id);
+        int deleted = jdbcTemplate.update("DELETE FROM service_notices WHERE id = ?", id);
+        if (deleted == 0) return false;
         noticeClearConfirmers.remove(id);
-        if (!zoneKey.isBlank()) {
-            activeIncidents.entrySet().removeIf(e -> e.getValue().zoneKey.equals(zoneKey));
-        }
+        unlinkIncidentBucketsByNoticeId(id);
         return true;
     }
 

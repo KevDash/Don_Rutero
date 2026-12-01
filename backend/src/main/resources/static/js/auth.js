@@ -2,6 +2,8 @@
    MÓDULO DE AUTENTICACIÓN Y GESTIÓN DE SESIÓN (Ruta_Bus)
    ----------------------------------------------------- */
 
+let toastHideTimer = null;
+
 // Estado global de la sesión
 const Auth = {
     user: null, // { username, role }
@@ -12,10 +14,27 @@ const Auth = {
             try {
                 const userData = await Api.verifyToken();
                 Auth.user = userData;
+                if (userData && userData.username) localStorage.setItem('username', userData.username);
+                if (userData && userData.role) localStorage.setItem('role', userData.role);
                 Auth.updateUI();
             } catch (err) {
-                console.warn("Token guardado no válido:", err.message);
-                Auth.logout();
+                if (err && (err.status === 401 || err.status === 403)) {
+                    console.warn("Token guardado no válido:", err.message);
+                    Auth.logout();
+                    return;
+                }
+                // Conservar sesión local si el backend está despertando (5xx) o no hay señal en el camión
+                console.warn("No se pudo verificar sesión ahora (posible red/servidor despertando):", err ? err.message : err);
+                const cachedUsername = localStorage.getItem('username');
+                const cachedRole = localStorage.getItem('role');
+                if (cachedUsername && cachedRole) {
+                    Auth.user = {
+                        username: cachedUsername,
+                        role: cachedRole,
+                        offlineCached: true
+                    };
+                }
+                Auth.updateUI();
             }
         } else {
             Auth.updateUI();
@@ -149,12 +168,17 @@ function showToast(message, type = 'success') {
         toast.className = 'toast';
         document.body.appendChild(toast);
     }
+    if (toastHideTimer) {
+        clearTimeout(toastHideTimer);
+        toastHideTimer = null;
+    }
     toast.textContent = message;
     toast.className = 'toast show';
     if (type === 'error') {
         toast.classList.add('error');
     }
-    setTimeout(() => {
+    toastHideTimer = setTimeout(() => {
         toast.classList.remove('show');
+        toastHideTimer = null;
     }, 3500);
 }

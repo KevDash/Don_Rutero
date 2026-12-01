@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
@@ -21,6 +22,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class TrafficService {
@@ -165,6 +167,7 @@ public class TrafficService {
 
     private final Map<String, TelemetryBucket> telemetryCells = new ConcurrentHashMap<>();
     private final Map<String, TomTomFlowReading> tomtomFlowCache = new ConcurrentHashMap<>();
+    private final AtomicBoolean tomtomRefreshInFlight = new AtomicBoolean(false);
     private volatile long lastTomTomFlowRefreshMs = 0L;
 
     private final Map<String, CachedTile> tileCache = Collections.synchronizedMap(
@@ -254,7 +257,6 @@ public class TrafficService {
     public Map<String, Object> getLiveTrafficSummary() {
         long nowMs = System.currentTimeMillis();
         ZonedDateTime mztNow = ZonedDateTime.now(MAZATLAN_ZONE);
-        refreshTomTomCorridorsIfNeeded(nowMs, mztNow);
 
         List<Map<String, Object>> communityCells = collectFreshCommunityCells(nowMs);
         double[] timeProfile = computeMazatlanTimeFactors(mztNow);
@@ -358,35 +360,45 @@ public class TrafficService {
         return cells;
     }
 
-    private synchronized void refreshTomTomCorridorsIfNeeded(long nowMs, ZonedDateTime mztNow) {
+    @Scheduled(fixedDelayString = "${app.traffic.tomtom-refresh-poll-ms:60000}", initialDelay = 5000)
+    public void scheduledRefreshTomTomCorridors() {
+        refreshTomTomCorridorsIfNeeded(System.currentTimeMillis(), ZonedDateTime.now(MAZATLAN_ZONE));
+    }
+
+    private void refreshTomTomCorridorsIfNeeded(long nowMs, ZonedDateTime mztNow) {
         if (!isTomTomEnabled()) return;
         if (nowMs - lastTomTomFlowRefreshMs < tomtomFlowTtlMs) return;
         // Evitar consumo de cuota en madrugada cuando casi no hay camiones (00:00 - 05:15)
         int mins = mztNow.getHour() * 60 + mztNow.getMinute();
         if (mins < 315 && !tomtomFlowCache.isEmpty()) return;
+        if (!tomtomRefreshInFlight.compareAndSet(false, true)) return;
 
-        lastTomTomFlowRefreshMs = nowMs;
-        List<CorridorDef> corridors = this.mazatlanCorridors;
-        for (CorridorDef c : corridors) {
-            try {
-                String url = "https://api.tomtom.com/traffic/services/4/flowSegmentData/relative0/12/json?point="
-                        + c.midLat() + "," + c.midLng() + "&key=" + tomtomApiKey.trim();
-                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                        .timeout(Duration.ofMillis(3500))
-                        .GET()
-                        .build();
-                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-                if (resp.statusCode() == 200) {
-                    JsonNode seg = objectMapper.readTree(resp.body()).path("flowSegmentData");
-                    double current = seg.path("currentSpeed").asDouble(-1);
-                    double free = seg.path("freeFlowSpeed").asDouble(-1);
-                    if (current > 0 && free > 0) {
-                        tomtomFlowCache.put(c.id(), new TomTomFlowReading(current, free, nowMs));
+        try {
+            lastTomTomFlowRefreshMs = nowMs;
+            List<CorridorDef> corridors = this.mazatlanCorridors;
+            for (CorridorDef c : corridors) {
+                try {
+                    String url = "https://api.tomtom.com/traffic/services/4/flowSegmentData/relative0/12/json?point="
+                            + c.midLat() + "," + c.midLng() + "&key=" + tomtomApiKey.trim();
+                    HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                            .timeout(Duration.ofMillis(3500))
+                            .GET()
+                            .build();
+                    HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                    if (resp.statusCode() == 200) {
+                        JsonNode seg = objectMapper.readTree(resp.body()).path("flowSegmentData");
+                        double current = seg.path("currentSpeed").asDouble(-1);
+                        double free = seg.path("freeFlowSpeed").asDouble(-1);
+                        if (current > 0 && free > 0) {
+                            tomtomFlowCache.put(c.id(), new TomTomFlowReading(current, free, nowMs));
+                        }
                     }
+                } catch (Exception e) {
+                    log.debug("TomTom flow segment omitido para {}: {}", c.id(), e.getMessage());
                 }
-            } catch (Exception e) {
-                log.debug("TomTom flow segment omitido para {}: {}", c.id(), e.getMessage());
             }
+        } finally {
+            tomtomRefreshInFlight.set(false);
         }
     }
 

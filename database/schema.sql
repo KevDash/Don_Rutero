@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS routes (
     name VARCHAR(100) NOT NULL,
     description TEXT,
     color VARCHAR(7) NOT NULL, -- Código Hexadecimal (ej. #007BFF)
-    active BOOLEAN DEFAULT TRUE,
-    price DOUBLE DEFAULT NULL, -- Tarifa en pesos MXN
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    price DOUBLE DEFAULT NULL, -- Tarifa normal en pesos MXN
+    student_price DOUBLE DEFAULT 3.5, -- Tarifa estudiantil en pesos MXN (TIIE / credencial)
     frequency_minutes INT DEFAULT NULL -- Frecuencia en minutos
 ) ENGINE=InnoDB;
 
@@ -51,6 +52,43 @@ CREATE TABLE IF NOT EXISTS route_coordinates (
     longitude DOUBLE NOT NULL,
     sequence_order INT NOT NULL,
     FOREIGN KEY (route_id) REFERENCES routes(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Tabla de Reportes Ciudadanos de Rutas / Paradas
+CREATE TABLE IF NOT EXISTS route_reports (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(40) NOT NULL,
+    route_or_place VARCHAR(160) NOT NULL,
+    description VARCHAR(1500) NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'pendiente',
+    admin_note VARCHAR(500) DEFAULT NULL,
+    reporter_username VARCHAR(60) DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB;
+
+-- Tabla de Avisos de Servicio y Alertas Comunitarias ("Pulso Don Rutero")
+CREATE TABLE IF NOT EXISTS service_notices (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    zone_key VARCHAR(80) DEFAULT NULL,
+    zone_label VARCHAR(160) DEFAULT NULL,
+    route_id BIGINT DEFAULT NULL,
+    title VARCHAR(160) NOT NULL,
+    body VARCHAR(600) NOT NULL,
+    severity VARCHAR(24) NOT NULL,
+    origin VARCHAR(24) NOT NULL,
+    report_count INT NOT NULL DEFAULT 0,
+    clear_count INT NOT NULL DEFAULT 0,
+    pin_banner BOOLEAN NOT NULL DEFAULT FALSE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    latitude DOUBLE DEFAULT NULL,
+    longitude DOUBLE DEFAULT NULL,
+    action_url VARCHAR(500) DEFAULT NULL,
+    action_label VARCHAR(80) DEFAULT NULL,
+    created_by VARCHAR(60) DEFAULT NULL,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL,
+    expires_at_ms BIGINT DEFAULT NULL
 ) ENGINE=InnoDB;
 
 -- -----------------------------------------------------
