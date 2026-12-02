@@ -355,8 +355,20 @@ function updateDynamicCatalogStats(routeCount, stopCount) {
     }
 }
 
+function compareRoutesAlphabetically(a, b) {
+    const nameA = String(a?.name || '').trim();
+    const nameB = String(b?.name || '').trim();
+    const byName = nameA.localeCompare(nameB, 'es', { sensitivity: 'base', numeric: true });
+    if (byName !== 0) return byName;
+    return Number(a?.id || 0) - Number(b?.id || 0);
+}
+
+function sortRoutesAlphabetically(routes) {
+    return Array.isArray(routes) ? routes.slice().sort(compareRoutesAlphabetically) : [];
+}
+
 function hydrateRoutesFromBootstrap(data, options = {}) {
-    const routes = Array.isArray(data?.routes) ? data.routes : [];
+    const routes = sortRoutesAlphabetically(Array.isArray(data?.routes) ? data.routes : []);
     const stops = Array.isArray(data?.stops) ? data.stops : [];
     const coordsByRoute = data?.coordsByRoute || {};
     const stopIdsByRoute = data?.stopIdsByRoute || {};
@@ -434,7 +446,7 @@ async function loadBootstrapData() {
 
 async function loadRoutesList() {
     try {
-        allRoutes = await Api.getRoutes();
+        allRoutes = sortRoutesAlphabetically(await Api.getRoutes());
         // Cargar paradas y recorridos en paralelo para arranque rápido
         await Promise.all(allRoutes.map(async (route) => {
             try {
@@ -1348,7 +1360,7 @@ function updateRouteDisplay() {
                 const dist = getMinDistanceToRouteMeters(r, loc.lat, loc.lng);
                 return Object.assign({}, r, { _distanceMeters: dist });
             })
-            .sort((a, b) => a._distanceMeters - b._distanceMeters);
+            .sort((a, b) => (a._distanceMeters - b._distanceMeters) || compareRoutesAlphabetically(a, b));
 
         const nearby = scored.filter(r => r._distanceMeters <= NEARBY_LIMIT);
         if (nearby.length > 0) {
@@ -1398,7 +1410,7 @@ function updateRouteDisplay() {
             return { route: r, score: matchScore };
         })
         .filter(item => item.score > 0)
-        .sort((a, b) => b.score - a.score)
+        .sort((a, b) => (b.score - a.score) || compareRoutesAlphabetically(a.route, b.route))
         .map(item => item.route);
 
     renderRoutes(filtered);
@@ -1857,6 +1869,7 @@ function renderSearchSuggestions(q) {
             const badgeText = (window.DonRuteroI18n && window.DonRuteroI18n.isEn()) ? 'Route' : 'Ruta';
             combinedEntries.push({
                 score: s + 8,
+                sortName: String(r.name || '').trim(),
                 html: `
                     <div class="search-suggestion-item" onclick="selectRouteSuggestion(${Number(r.id)})">
                         <div class="suggestion-icon" style="background: ${safeColor};">
@@ -1890,6 +1903,7 @@ function renderSearchSuggestions(q) {
         });
         combinedEntries.push({
             score,
+            sortName: String(stop.name || '').trim(),
             html: `
                 <div class="search-suggestion-item" onclick="triggerSuggestionAction(${actionId})">
                     <div class="suggestion-icon" style="background: ${safeBg};">
@@ -1907,7 +1921,7 @@ function renderSearchSuggestions(q) {
         });
     });
 
-    combinedEntries.sort((a, b) => b.score - a.score);
+    combinedEntries.sort((a, b) => (b.score - a.score) || String(a.sortName || '').localeCompare(String(b.sortName || ''), 'es', { sensitivity: 'base', numeric: true }));
     const topEntries = combinedEntries.slice(0, 10);
     matchesCount = topEntries.length;
     html = topEntries.map(e => e.html).join('');

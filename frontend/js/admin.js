@@ -494,10 +494,21 @@ function setStopPlacementMode({ active, targetStopId = null, message = '' } = {}
     }
 }
 
+function sortAdminRoutesAlphabetically(routes) {
+    return Array.isArray(routes)
+        ? routes.slice().sort((a, b) => {
+            const nameA = String(a?.name || '').trim();
+            const nameB = String(b?.name || '').trim();
+            const byName = nameA.localeCompare(nameB, 'es', { sensitivity: 'base', numeric: true });
+            return byName !== 0 ? byName : (Number(a?.id || 0) - Number(b?.id || 0));
+        })
+        : [];
+}
+
 // Obtiene y recarga la lista completa de rutas (activas y ocultas) en el panel lateral del admin
 async function refreshAdminRoutes() {
     try {
-        adminRoutes = await Api.getAdminRoutes();
+        adminRoutes = sortAdminRoutesAlphabetically(await Api.getAdminRoutes());
         renderAdminRoutes();
         updateAdminStats();
     } catch (err) {

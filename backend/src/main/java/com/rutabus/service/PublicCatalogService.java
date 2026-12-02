@@ -16,12 +16,44 @@ import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.text.Collator;
 import java.util.*;
 import java.util.zip.CRC32;
 import java.util.zip.GZIPOutputStream;
 
 @Service
 public class PublicCatalogService {
+
+    private static final Collator ROUTE_NAME_COLLATOR = createRouteNameCollator();
+
+    private static Collator createRouteNameCollator() {
+        Collator collator = Collator.getInstance(Locale.forLanguageTag("es-MX"));
+        collator.setStrength(Collator.PRIMARY);
+        collator.setDecomposition(Collator.CANONICAL_DECOMPOSITION);
+        return collator;
+    }
+
+    /** Ordena rutas alfabéticamente en español (ignorando tildes y mayúsculas) con desempate por ID. */
+    public static int compareRoutesByName(Route a, Route b) {
+        String nameA = a != null && a.getName() != null ? a.getName().trim() : "";
+        String nameB = b != null && b.getName() != null ? b.getName().trim() : "";
+        int cmp;
+        synchronized (ROUTE_NAME_COLLATOR) {
+            cmp = ROUTE_NAME_COLLATOR.compare(nameA, nameB);
+        }
+        if (cmp != 0) return cmp;
+        cmp = nameA.compareToIgnoreCase(nameB);
+        if (cmp != 0) return cmp;
+        long idA = a != null && a.getId() != null ? a.getId() : 0L;
+        long idB = b != null && b.getId() != null ? b.getId() : 0L;
+        return Long.compare(idA, idB);
+    }
+
+    public static void sortRoutesAlphabetically(List<Route> routes) {
+        if (routes != null && routes.size() > 1) {
+            routes.sort(PublicCatalogService::compareRoutesByName);
+        }
+    }
 
     public record BootstrapSnapshot(Map<String, Object> payload, byte[] rawJson, byte[] gzipJson, String etag) {
     }
@@ -57,7 +89,7 @@ public class PublicCatalogService {
                 return this.cachedSnapshot;
             }
             List<Route> activeRoutes = new ArrayList<>(routeRepository.findByActiveTrue());
-            activeRoutes.sort(Comparator.comparing(Route::getId));
+            sortRoutesAlphabetically(activeRoutes);
 
             Set<Long> activeIds = new HashSet<>(activeRoutes.size());
             for (Route r : activeRoutes) {

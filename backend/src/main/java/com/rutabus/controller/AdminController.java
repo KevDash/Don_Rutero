@@ -144,7 +144,8 @@ public class AdminController {
 
     @GetMapping("/routes")
     public List<Map<String, Object>> getAllAdminRoutes() {
-        List<Route> routes = routeRepository.findAll(Sort.by(Sort.Direction.ASC, "id"));
+        List<Route> routes = new ArrayList<>(routeRepository.findAll());
+        PublicCatalogService.sortRoutesAlphabetically(routes);
         Map<Long, Long> coordCounts = new HashMap<>();
         for (Object[] row : routeCoordinateRepository.countCoordinatesByRoute()) {
             coordCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
@@ -214,7 +215,8 @@ public class AdminController {
 
     @GetMapping("/export")
     public Map<String, Object> exportFullCatalog() {
-        List<Route> routes = routeRepository.findAll(Sort.by(Sort.Direction.ASC, "id"));
+        List<Route> routes = new ArrayList<>(routeRepository.findAll());
+        PublicCatalogService.sortRoutesAlphabetically(routes);
         List<Stop> stops = stopRepository.findAll(Sort.by(Sort.Direction.ASC, "id"));
         List<RouteCoordinate> allCoords = routeCoordinateRepository.findAllByOrderByRouteIdAscSequenceOrderAsc();
         List<RouteStop> allRouteStops = routeStopRepository.findAllByOrderByRouteIdAscStopOrderAsc();
