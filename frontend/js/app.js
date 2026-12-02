@@ -7,6 +7,13 @@ let currentFilter = 'all';
 let currentSearch = '';
 let mobileSheetState = 'half'; // 'peek' | 'half' | 'full'
 
+function tUi(key, vars, fallback) {
+    if (window.DonRuteroI18n && typeof window.DonRuteroI18n.t === 'function') {
+        return window.DonRuteroI18n.t(key, vars);
+    }
+    return fallback !== undefined ? fallback : key;
+}
+
 function isMobileViewport() {
     return window.innerWidth <= 768;
 }
@@ -19,18 +26,20 @@ function setMobileSheetState(state) {
     sidebar.classList.remove('sheet-peek', 'sheet-full');
     if (!isMobileViewport()) {
         mobileSheetState = 'half';
+        document.body.classList.remove('mobile-sheet-full');
         return;
     }
 
     mobileSheetState = state;
+    document.body.classList.toggle('mobile-sheet-full', state === 'full');
     if (state === 'peek') {
         sidebar.classList.add('sheet-peek');
-        if (labelEl) labelEl.textContent = 'Ver rutas';
+        if (labelEl) labelEl.textContent = tUi('sheet_routes', null, 'Ver rutas');
     } else if (state === 'full') {
         sidebar.classList.add('sheet-full');
-        if (labelEl) labelEl.textContent = 'Ver mapa';
+        if (labelEl) labelEl.textContent = tUi('sheet_map', null, 'Ver mapa');
     } else {
-        if (labelEl) labelEl.textContent = 'Expandir';
+        if (labelEl) labelEl.textContent = tUi('sheet_expand', null, 'Expandir');
     }
 }
 
@@ -248,30 +257,105 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     initLeafletMap('map');
     setupMobileBottomSheet();
-    await Promise.all([
-        Auth.init(),
-        loadBootstrapData()
-    ]);
+    // Verificar sesión en segundo plano para que un despertar lento del servidor nunca frene la carga inicial
+    const authPromise = Auth.init().catch((err) => {
+        console.warn('Auth init en segundo plano:', err);
+    });
+    await loadBootstrapData();
+    dismissAppSplash();
     setupEventListeners();
     handleDeepLinkParams();
+    await authPromise;
 });
 
 // ----------------------------------------------------------
 // CARGA Y RENDERIZADO DE RUTAS
 // ----------------------------------------------------------
 
+const BOOTSTRAP_SNAPSHOT_KEY = 'donRuteroBootstrapSnapshot_v1';
+const BOOTSTRAP_DATA_CACHE_NAME = 'donrutero-data-v1.2.1';
+
+function dismissAppSplash() {
+    const splash = document.getElementById('app-splash');
+    if (!splash || splash.dataset.dismissed === '1') return;
+    splash.dataset.dismissed = '1';
+    splash.classList.add('is-hidden');
+    setTimeout(() => {
+        if (splash.parentNode) splash.style.display = 'none';
+    }, 320);
+}
+
+function getBootstrapFingerprint(data) {
+    const routes = Array.isArray(data?.routes) ? data.routes : [];
+    const stops = Array.isArray(data?.stops) ? data.stops : [];
+    const coordsByRoute = data?.coordsByRoute || {};
+    const stopIdsByRoute = data?.stopIdsByRoute || {};
+    const routeSig = routes
+        .map(r => `${r.id}:${r.name || ''}:${(coordsByRoute[String(r.id)] || []).length}:${(stopIdsByRoute[String(r.id)] || []).length}`)
+        .join('|');
+    return `${routes.length}#${stops.length}#${routeSig}`;
+}
+
+async function readCachedBootstrapSnapshot() {
+    if (typeof window !== 'undefined' && 'caches' in window && typeof API_BASE_URL === 'string') {
+        try {
+            const cacheUrl = `${API_BASE_URL}/routes/bootstrap`;
+            const cachedResp = await caches.match(cacheUrl);
+            if (cachedResp && cachedResp.ok) {
+                const json = await cachedResp.json();
+                if (json && Array.isArray(json.routes) && json.routes.length > 0) {
+                    return json;
+                }
+            }
+        } catch (_) {}
+    }
+
+    try {
+        const raw = localStorage.getItem(BOOTSTRAP_SNAPSHOT_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const data = parsed && parsed.data ? parsed.data : parsed;
+        if (data && Array.isArray(data.routes) && data.routes.length > 0) {
+            return data;
+        }
+    } catch (_) {}
+    return null;
+}
+
+async function saveBootstrapSnapshot(data) {
+    if (!data || !Array.isArray(data.routes) || data.routes.length === 0) return;
+
+    if (typeof window !== 'undefined' && 'caches' in window && typeof API_BASE_URL === 'string') {
+        try {
+            const cache = await caches.open(BOOTSTRAP_DATA_CACHE_NAME);
+            const payload = JSON.stringify(data);
+            await cache.put(
+                `${API_BASE_URL}/routes/bootstrap`,
+                new Response(payload, { headers: { 'Content-Type': 'application/json' } })
+            );
+        } catch (_) {}
+    }
+
+    try {
+        const serialized = JSON.stringify({ savedAt: Date.now(), data });
+        if (serialized.length < 2400000) {
+            localStorage.setItem(BOOTSTRAP_SNAPSHOT_KEY, serialized);
+        }
+    } catch (_) {}
+}
+
 function updateDynamicCatalogStats(routeCount, stopCount) {
     const rCount = Number.isFinite(routeCount) && routeCount > 0 ? routeCount : (Array.isArray(allRoutes) && allRoutes.length > 0 ? allRoutes.length : 38);
-    const sCount = Number.isFinite(stopCount) && stopCount > 0 ? stopCount : (window._totalCatalogStops || 472);
+    const sCount = Number.isFinite(stopCount) && stopCount > 0 ? stopCount : (window._totalCatalogStops || 545);
     window._totalCatalogRoutes = rCount;
     window._totalCatalogStops = sCount;
     const noticeTitle = document.getElementById('notice-catalog-count-title');
     if (noticeTitle) {
-        noticeTitle.textContent = `${rCount} rutas y ${sCount} paradas en Mazatlán`;
+        noticeTitle.textContent = tUi('catalog_count_title', { r: rCount, s: sCount }, `${rCount} rutas y ${sCount} paradas en Mazatlán`);
     }
 }
 
-function hydrateRoutesFromBootstrap(data) {
+function hydrateRoutesFromBootstrap(data, options = {}) {
     const routes = Array.isArray(data?.routes) ? data.routes : [];
     const stops = Array.isArray(data?.stops) ? data.stops : [];
     const coordsByRoute = data?.coordsByRoute || {};
@@ -295,14 +379,47 @@ function hydrateRoutesFromBootstrap(data) {
     });
 
     allRoutes = routes;
+    if (typeof syncRoutingWorkerCatalog === 'function') {
+        syncRoutingWorkerCatalog(allRoutes);
+    }
     updateDynamicCatalogStats(routes.length, stops.length);
-    renderRoutes(allRoutes);
+    if (options.preserveFilters) {
+        updateRouteDisplay();
+    } else {
+        renderRoutes(allRoutes);
+    }
+    dismissAppSplash();
     return stops;
+}
+
+function refreshBootstrapInBackground(previousFingerprint) {
+    Api.getBootstrap({ fresh: true })
+        .then(async (freshData) => {
+            if (!freshData || !Array.isArray(freshData.routes)) return;
+            await saveBootstrapSnapshot(freshData);
+            const nextFingerprint = getBootstrapFingerprint(freshData);
+            if (nextFingerprint !== previousFingerprint) {
+                const freshStops = hydrateRoutesFromBootstrap(freshData, { preserveFilters: true });
+                await loadAllPhysicalStopsOnMap(freshStops);
+            }
+        })
+        .catch(() => {
+            // Silencioso si el pasajero va sin red o el servidor sigue despertando
+        });
 }
 
 async function loadBootstrapData() {
     try {
-        const data = await Api.getBootstrap();
+        const cachedData = await readCachedBootstrapSnapshot();
+        if (cachedData) {
+            const cachedStops = hydrateRoutesFromBootstrap(cachedData);
+            await loadAllPhysicalStopsOnMap(cachedStops);
+            refreshBootstrapInBackground(getBootstrapFingerprint(cachedData));
+            return;
+        }
+
+        const data = await Api.getBootstrap({ fresh: true });
+        saveBootstrapSnapshot(data).catch(() => {});
         const stops = hydrateRoutesFromBootstrap(data);
         await loadAllPhysicalStopsOnMap(stops);
     } catch (bootstrapErr) {
@@ -311,6 +428,7 @@ async function loadBootstrapData() {
             loadRoutesList(),
             loadAllPhysicalStopsOnMap()
         ]);
+        dismissAppSplash();
     }
 }
 
@@ -333,6 +451,9 @@ async function loadRoutesList() {
         }));
         const uniqueStopIds = new Set();
         allRoutes.forEach(r => (r.stopsList || []).forEach(rs => { if (rs?.stop?.id) uniqueStopIds.add(rs.stop.id); }));
+        if (typeof syncRoutingWorkerCatalog === 'function') {
+            syncRoutingWorkerCatalog(allRoutes);
+        }
         updateDynamicCatalogStats(allRoutes.length, uniqueStopIds.size || undefined);
         renderRoutes(allRoutes);
     } catch (err) {
@@ -345,6 +466,149 @@ function escapeUserHtml(str) {
     return String(str || '').replace(/[&<>"']/g, (ch) => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[ch]));
+}
+
+let compareModeActive = false;
+let comparedRouteIds = [];
+
+function toggleCompareMode(forceState) {
+    compareModeActive = forceState !== undefined ? Boolean(forceState) : !compareModeActive;
+    const toggleBtn = document.getElementById('btn-toggle-compare-mode');
+    const bar = document.getElementById('compare-routes-bar');
+
+    if (toggleBtn) toggleBtn.classList.toggle('active', compareModeActive);
+    if (bar) bar.style.display = compareModeActive ? 'flex' : 'none';
+
+    if (!compareModeActive) {
+        comparedRouteIds = [];
+        renderCompareRoutesBar();
+        if (typeof clearMapDrawings === 'function' && mapInstance) {
+            const detailPanel = document.getElementById('detail-panel');
+            if (!detailPanel || !detailPanel.classList.contains('visible')) {
+                clearMapDrawings();
+                if (window.currentSearchLocation) {
+                    const loc = window.currentSearchLocation;
+                    renderSearchedLocationPin(loc.displayName || loc.name, loc.lat, loc.lng);
+                }
+                if (typeof renderPulseMarkers === 'function' && typeof PulseState !== 'undefined') {
+                    renderPulseMarkers(PulseState);
+                }
+            }
+        }
+    } else {
+        const detailPanel = document.getElementById('detail-panel');
+        if (detailPanel && detailPanel.classList.contains('visible')) {
+            closeDetailPanel();
+        }
+        renderCompareRoutesBar();
+        if (comparedRouteIds.length > 0) {
+            drawActiveComparedRoutes();
+        } else {
+            showToast('Toca 2 o 3 rutas de la lista para comparar dónde se cruzan');
+        }
+    }
+    updateRouteDisplay();
+}
+
+function toggleCompareRoute(routeId) {
+    const id = Number(routeId);
+    if (!Number.isFinite(id)) return;
+    const idx = comparedRouteIds.indexOf(id);
+    if (idx >= 0) {
+        comparedRouteIds.splice(idx, 1);
+    } else {
+        if (comparedRouteIds.length >= 3) {
+            showToast('Puedes comparar hasta 3 rutas a la vez', 'error');
+            return;
+        }
+        comparedRouteIds.push(id);
+    }
+    renderCompareRoutesBar();
+    drawActiveComparedRoutes();
+    updateRouteDisplay();
+}
+
+function clearComparedRoutes() {
+    comparedRouteIds = [];
+    renderCompareRoutesBar();
+    drawActiveComparedRoutes();
+    updateRouteDisplay();
+}
+
+function renderCompareRoutesBar() {
+    const chipsEl = document.getElementById('compare-selected-chips');
+    const titleEl = document.getElementById('compare-bar-title');
+    if (titleEl) {
+        titleEl.textContent = comparedRouteIds.length >= 2
+            ? tUi('compare_title_active', { n: comparedRouteIds.length }, `Comparando ${comparedRouteIds.length} rutas en el mapa`)
+            : tUi('compare_title_empty', { n: comparedRouteIds.length }, `Selecciona hasta 3 rutas para comparar cruces (${comparedRouteIds.length}/3)`);
+    }
+    if (!chipsEl) return;
+    if (comparedRouteIds.length === 0) {
+        chipsEl.innerHTML = '';
+        return;
+    }
+    chipsEl.innerHTML = comparedRouteIds.map((id) => {
+        const route = allRoutes.find(r => Number(r.id) === id);
+        if (!route) return '';
+        return `<button type="button" class="compare-chip-pill" onclick="toggleCompareRoute(${route.id})" title="Quitar de comparación">
+            <span style="width:9px;height:9px;border-radius:50%;background:${escapeUserHtml(route.color || '#E63E21')};display:inline-block;"></span>
+            <span>${escapeUserHtml(route.name)}</span>
+            <span aria-hidden="true" style="opacity:0.65;">&times;</span>
+        </button>`;
+    }).join('');
+}
+
+function drawActiveComparedRoutes() {
+    const selectedRoutes = comparedRouteIds
+        .map(id => allRoutes.find(r => Number(r.id) === id))
+        .filter(Boolean);
+
+    if (selectedRoutes.length === 0) {
+        if (typeof clearMapDrawings === 'function' && mapInstance) {
+            clearMapDrawings();
+        }
+        return;
+    }
+
+    const intersections = [];
+    for (let i = 0; i < selectedRoutes.length; i++) {
+        for (let j = i + 1; j < selectedRoutes.length; j++) {
+            const rA = selectedRoutes[i];
+            const rB = selectedRoutes[j];
+            const crossings = findCandidateTransferPoints(rA, rB, 3).filter(pt => pt.walkDist <= 85);
+            for (const pt of crossings) {
+                if (intersections.length >= 4) break;
+                const tooClose = intersections.some(existing =>
+                    calculateDistanceMeters(existing.lat, existing.lng, pt.midLat, pt.midLng) < 380
+                );
+                if (tooClose) continue;
+                const stopHint =
+                    findNearestStopLabel(rA, pt.midLat, pt.midLng) ||
+                    findNearestStopLabel(rB, pt.midLat, pt.midLng) ||
+                    'Cruce cercano';
+                intersections.push({
+                    lat: pt.midLat,
+                    lng: pt.midLng,
+                    label: stopHint,
+                    detail: `${rA.name} ⇄ ${rB.name}${pt.walkDist > 20 ? ` (${Math.round(pt.walkDist)} m)` : ' (misma calle)'}`
+                });
+            }
+        }
+    }
+
+    if (typeof drawComparedRoutesOverlay === 'function') {
+        drawComparedRoutesOverlay(selectedRoutes, intersections);
+    }
+}
+
+function formatLocalizedRouteDescription(desc) {
+    const raw = typeof desc === 'string' ? desc : '';
+    if (!raw) return '';
+    if (window.DonRuteroI18n && typeof window.DonRuteroI18n.translateRouteDescription === 'function') {
+        return window.DonRuteroI18n.translateRouteDescription(raw);
+    }
+    return raw;
 }
 
 function renderRoutes(routes, options = {}) {
@@ -365,15 +629,16 @@ function renderRoutes(routes, options = {}) {
         const emptyMsg = document.createElement('div');
         emptyMsg.style.cssText = 'text-align:center; color:var(--text-muted); font-size:0.86rem; padding:24px 14px; line-height:1.5;';
         emptyMsg.textContent = currentFilter === 'favoritas'
-            ? 'Aún no tienes rutas favoritas. Toca la estrella en cualquier camión para guardarlo aquí.'
-            : 'No se encontraron rutas.';
+            ? tUi('card_empty_favs')
+            : tUi('card_empty');
         list.appendChild(emptyMsg);
         return;
     }
 
     routes.forEach(route => {
         const card = document.createElement('div');
-        card.className = 'route-card';
+        const isCompared = compareModeActive && comparedRouteIds.includes(Number(route.id));
+        card.className = `route-card${isCompared ? ' is-compared' : ''}`;
         card.style.setProperty('--card-accent', route.color);
         card.dataset.id = route.id;
 
@@ -383,22 +648,28 @@ function renderRoutes(routes, options = {}) {
         const concesionarioLabel = isAguilas ? 'Águilas del Pacífico' : 'Alianza';
         const normalPrice = getRouteNormalPrice(route);
         const studentPrice = getRouteStudentPrice(route);
+        const normalWord = tUi('fare_normal');
+        const stuShort = tUi('fare_student_short');
         const fareHtml = fareMode === 'student'
-            ? `<div class="route-fare-group"><span class="route-fare student-active">${formatCompactFare(studentPrice)}</span><span style="font-size:0.65rem;color:var(--text-muted);">Normal ${formatCompactFare(normalPrice)}</span></div>`
-            : `<div class="route-fare-group"><span class="route-fare">${formatCompactFare(normalPrice)}</span><span class="route-fare-student">Est. ${formatCompactFare(studentPrice)}</span></div>`;
-        const freqText = route.frequencyMinutes ? ` · cada ${route.frequencyMinutes} min` : '';
+            ? `<div class="route-fare-group"><span class="route-fare student-active">${formatCompactFare(studentPrice)}</span><span style="font-size:0.65rem;color:var(--text-muted);">${normalWord} ${formatCompactFare(normalPrice)}</span></div>`
+            : `<div class="route-fare-group"><span class="route-fare">${formatCompactFare(normalPrice)}</span><span class="route-fare-student">${stuShort} ${formatCompactFare(studentPrice)}</span></div>`;
+        const freqText = route.frequencyMinutes ? tUi('card_every_min', { m: route.frequencyMinutes }) : '';
         const isFav = isFavoriteRoute(route.id);
         const sighting = (typeof PulseState !== 'undefined' && PulseState.sightings)
             ? PulseState.sightings[String(route.id)]
             : null;
+        const minsAgoVal = sighting ? (Number(sighting.minutesAgo) <= 0 ? '<1' : Number(sighting.minutesAgo)) : '';
         const sightingBadgeHtml = sighting
-            ? `<span class="route-pulse-badge" title="Reportado por pasajero de Don Rutero">● Pasó hace ${Number(sighting.minutesAgo) <= 0 ? '<1' : Number(sighting.minutesAgo)} min</span>`
+            ? `<span class="route-pulse-badge" title="Reportado por pasajero de Don Rutero">${escapeUserHtml(tUi('card_passed_ago', { m: minsAgoVal }))}</span>`
+            : '';
+        const comparePillHtml = compareModeActive
+            ? `<span class="compare-card-pill">${escapeUserHtml(isCompared ? tUi('compare_chip_added') : tUi('compare_chip_add'))}</span>`
             : '';
 
         let distanceBadgeHtml = '';
         if (typeof route._distanceMeters === 'number' && isFinite(route._distanceMeters)) {
             const distTier = route._distanceMeters <= 350 ? 'close' : (route._distanceMeters <= 800 ? 'medium' : 'far');
-            distanceBadgeHtml = `<span class="distance-badge ${distTier}" style="margin-left:auto;">A ${formatDistanceInfo(route._distanceMeters)}</span>`;
+            distanceBadgeHtml = `<span class="distance-badge ${distTier}" style="margin-left:auto;">${escapeUserHtml(tUi('card_distance', { d: formatDistanceInfo(route._distanceMeters) }))}</span>`;
         }
 
         card.innerHTML = `
@@ -407,6 +678,7 @@ function renderRoutes(routes, options = {}) {
                 <div class="route-card-top">
                     <div class="route-name">${escapeUserHtml(route.name)}</div>
                     <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                        ${comparePillHtml}
                         ${fareHtml}
                         <button type="button" class="fav-route-btn ${isFav ? 'is-fav' : ''}" title="${isFav ? 'Quitar de favoritas' : 'Guardar en favoritas'}" aria-label="Favorita">
                             ${getStarSvg(15)}
@@ -419,7 +691,7 @@ function renderRoutes(routes, options = {}) {
                     ${sightingBadgeHtml}
                     ${distanceBadgeHtml}
                 </div>
-                <div class="route-desc">${escapeUserHtml(route.description || '')}</div>
+                <div class="route-desc">${escapeUserHtml(formatLocalizedRouteDescription(route.description || ''))}</div>
             </div>
         `;
 
@@ -430,7 +702,13 @@ function renderRoutes(routes, options = {}) {
                 toggleFavoriteRoute(route.id);
             });
         }
-        card.addEventListener('click', () => selectRoute(route.id, card));
+        card.addEventListener('click', () => {
+            if (compareModeActive) {
+                toggleCompareRoute(route.id);
+                return;
+            }
+            selectRoute(route.id, card);
+        });
         list.appendChild(card);
     });
 }
@@ -562,7 +840,7 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
         detailQrBtn.onclick = () => openQrModalForRoute(route.id);
     }
 
-    document.getElementById('detail-desc').textContent = route.description || '';
+    document.getElementById('detail-desc').textContent = formatLocalizedRouteDescription(route.description || '');
     const detailDescEl = document.getElementById('detail-desc');
     let detailNightEl = document.getElementById('detail-schedule-alert');
     if (!detailNightEl && detailDescEl && detailDescEl.parentNode) {
@@ -589,14 +867,17 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     }
     const normalPrice = getRouteNormalPrice(route);
     const studentPrice = getRouteStudentPrice(route);
-    metaContainer.innerHTML += `<span class="route-meta-tag price"><img src="assets/icons/ui_moneda.svg" alt="" class="tag-icon">Normal $${normalPrice.toFixed(2)}</span>`;
-    metaContainer.innerHTML += `<span class="route-meta-tag" style="background:#ECFDF5; color:#047857; border-color:#A7F3D0;">Estudiante $${studentPrice.toFixed(2)}</span>`;
+    metaContainer.innerHTML += `<span class="route-meta-tag price"><img src="assets/icons/ui_moneda.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('fare_normal'))} $${normalPrice.toFixed(2)}</span>`;
+    metaContainer.innerHTML += `<span class="route-meta-tag" style="background:#ECFDF5; color:#047857; border-color:#A7F3D0;">${escapeUserHtml(tUi('fare_student'))} $${studentPrice.toFixed(2)}</span>`;
     if (route.frequencyMinutes) {
-        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">Cada ${route.frequencyMinutes} min</span>`;
+        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_every_min', { m: route.frequencyMinutes }))}</span>`;
     }
-    metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">5:30 AM – 10:30 PM</span>`;
+    metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_hours'))}</span>`;
     if (routeStops.length > 0) {
-        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/pin_parada.svg" alt="" class="tag-icon">${routeStops.length} paradas</span>`;
+        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/pin_parada.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_stops_count', { n: routeStops.length }))}</span>`;
+    }
+    if (routeCoords.length > 0) {
+        metaContainer.innerHTML += `<span class="route-meta-tag verified-badge" title="${escapeUserHtml(tUi('detail_verified_title'))}"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><polyline points="20 6 9 17 4 12"></polyline></svg>${escapeUserHtml(tUi('detail_verified_badge'))}</span>`;
     }
 
     // Timeline
@@ -604,7 +885,7 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     timeline.innerHTML = '';
 
     if (routeStops.length === 0) {
-        timeline.innerHTML = `<div style="color:var(--text-muted); font-size:0.88rem;">Sin paradas registradas.</div>`;
+        timeline.innerHTML = `<div style="color:var(--text-muted); font-size:0.88rem;">${escapeUserHtml(tUi('detail_no_stops'))}</div>`;
     } else {
         routeStops.forEach(rs => {
             const item = document.createElement('div');
@@ -615,7 +896,7 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
                 <div class="timeline-dot" style="border-color:${route.color}"></div>
                 <div>
                     <div class="timeline-title">${escapeUserHtml(rs.stop.name)}</div>
-                    <div style="font-size:0.75rem; color:var(--text-muted);">Parada #${rs.stopOrder}</div>
+                    <div style="font-size:0.75rem; color:var(--text-muted);">${escapeUserHtml(tUi('detail_stop_order', { n: rs.stopOrder }))}</div>
                 </div>
             `;
             item.addEventListener('click', () => {
@@ -943,13 +1224,19 @@ function formatBoardingGuidanceHtml(dirInfo) {
         : (dirInfo.crossAction === 'same'
             ? 'background:#ECFDF5; color:#047857; border:1px solid #A7F3D0;'
             : 'background:var(--navy-light); color:var(--navy); border:1px solid rgba(29,53,87,0.2);');
+    const crossText = dirInfo.crossAction === 'cross'
+        ? tUi('dir_cross', null, dirInfo.crossLabel)
+        : (dirInfo.crossAction === 'same' ? tUi('dir_same', null, dirInfo.crossLabel) : tUi('dir_default', null, dirInfo.crossLabel));
+    const compassLabel = (window.DonRuteroI18n && typeof window.DonRuteroI18n.translateCompass === 'function')
+        ? window.DonRuteroI18n.translateCompass(dirInfo.compass)
+        : dirInfo.compass;
     const headingText = dirInfo.nextStop
-        ? `Sentido hacia el ${dirInfo.compass} (rumbo a ${dirInfo.nextStop})`
-        : `Sentido hacia el ${dirInfo.compass}`;
+        ? tUi('dir_heading_to', { compass: compassLabel, stop: dirInfo.nextStop })
+        : tUi('dir_heading', { compass: compassLabel });
 
     return `
         <div style="margin-top:4px; display:flex; flex-direction:column; gap:3px;">
-            <span style="display:inline-block; align-self:flex-start; font-size:0.69rem; font-weight:700; padding:2px 7px; border-radius:9999px; ${pillStyle}">${escapeUserHtml(dirInfo.crossLabel)}</span>
+            <span style="display:inline-block; align-self:flex-start; font-size:0.69rem; font-weight:700; padding:2px 7px; border-radius:9999px; ${pillStyle}">${escapeUserHtml(crossText)}</span>
             <span style="font-size:0.72rem; color:var(--text-secondary);">${escapeUserHtml(headingText)}</span>
         </div>
     `;
@@ -972,6 +1259,27 @@ function updateClearSearchBtn() {
     clearBtn.style.display = hasContent ? 'inline-flex' : 'none';
 }
 
+window.nearbySearchRadiusMeters = 800;
+
+function formatNearbyRadiusChipsHtml(activeRadius) {
+    const options = [300, 500, 800, 1000];
+    return `<div class="nearby-radius-inline" aria-label="Radio de búsqueda cercano">
+        <span style="font-size:0.68rem; font-weight:700; color:var(--text-muted); margin-right:2px;">Radio:</span>
+        ${options.map(m => {
+            const label = m >= 1000 ? `${m / 1000} km` : `${m} m`;
+            return `<button type="button" class="nearby-radius-chip ${Number(activeRadius) === m ? 'active' : ''}" onclick="setNearbySearchRadius(${m})">${label}</button>`;
+        }).join('')}
+    </div>`;
+}
+
+function setNearbySearchRadius(meters) {
+    window.nearbySearchRadiusMeters = Math.max(300, Math.min(1500, Number(meters) || 800));
+    if (window.currentSearchLocation && typeof drawSearchRadiusCircle === 'function') {
+        drawSearchRadiusCircle(window.currentSearchLocation.lat, window.currentSearchLocation.lng, window.nearbySearchRadiusMeters);
+    }
+    updateRouteDisplay();
+}
+
 function clearSearchedLocation() {
     window.currentSearchLocation = null;
     currentSearch = '';
@@ -982,6 +1290,9 @@ function clearSearchedLocation() {
     if (window._tempColoniaMarker && mapInstance) {
         mapInstance.removeLayer(window._tempColoniaMarker);
         window._tempColoniaMarker = null;
+    }
+    if (typeof clearSearchRadiusCircle === 'function') {
+        clearSearchRadiusCircle();
     }
     const detailPanel = document.getElementById('detail-panel');
     if (!detailPanel || !detailPanel.classList.contains('visible')) {
@@ -1028,8 +1339,9 @@ function updateRouteDisplay() {
     // Modo ubicación buscada: ordenar por cercanía real y avisar si está lejos
     if (window.currentSearchLocation) {
         const loc = window.currentSearchLocation;
-        const NEARBY_LIMIT = 800;
+        const NEARBY_LIMIT = window.nearbySearchRadiusMeters || 800;
         const FAR_WARNING_LIMIT = 1500;
+        const radiusChipsHtml = formatNearbyRadiusChipsHtml(NEARBY_LIMIT);
 
         const scored = categoryRoutes
             .map(r => {
@@ -1043,7 +1355,7 @@ function updateRouteDisplay() {
             renderRoutes(nearby, {
                 banner: {
                     isWarning: false,
-                    html: `<strong>${nearby.length}</strong> ${nearby.length === 1 ? 'ruta cercana' : 'rutas cercanas'} a <strong>${escapeUserHtml(loc.name)}</strong> (ordenadas por distancia).`
+                    html: `<strong>${nearby.length}</strong> ${nearby.length === 1 ? 'ruta cercana' : 'rutas cercanas'} a <strong>${escapeUserHtml(loc.name)}</strong> (dentro de ${formatDistanceInfo(NEARBY_LIMIT)}).${radiusChipsHtml}`
                 }
             });
             return;
@@ -1053,8 +1365,8 @@ function updateRouteDisplay() {
         if (closest.length > 0) {
             const minDist = closest[0]._distanceMeters;
             const farMsg = minDist > FAR_WARNING_LIMIT
-                ? `<strong>${escapeUserHtml(loc.name)}</strong> está lejos de las rutas registradas (la más cercana pasa a ${formatDistanceInfo(minDist)}). Opciones más próximas:`
-                : `No hay rutas a menos de 800 m de <strong>${escapeUserHtml(loc.name)}</strong>. Las más cercanas pasan desde ${formatDistanceInfo(minDist)}:`;
+                ? `<strong>${escapeUserHtml(loc.name)}</strong> está lejos de las rutas registradas (la más cercana pasa a ${formatDistanceInfo(minDist)}). Opciones más próximas:${radiusChipsHtml}`
+                : `No hay rutas a menos de ${formatDistanceInfo(NEARBY_LIMIT)} de <strong>${escapeUserHtml(loc.name)}</strong>. Las más cercanas pasan desde ${formatDistanceInfo(minDist)}:${radiusChipsHtml}`;
 
             renderRoutes(closest, {
                 banner: {
@@ -1068,7 +1380,7 @@ function updateRouteDisplay() {
         renderRoutes([], {
             banner: {
                 isWarning: true,
-                html: `No encontramos rutas registradas cerca de <strong>${escapeUserHtml(loc.name)}</strong>.`
+                html: `No encontramos rutas registradas cerca de <strong>${escapeUserHtml(loc.name)}</strong>.${radiusChipsHtml}`
             }
         });
         return;
@@ -1081,7 +1393,8 @@ function updateRouteDisplay() {
                 const s = rs.stop || rs;
                 return `${s.name || ''} ${s.address || ''} ${s.type || ''}`;
             }).join(' ');
-            const matchScore = scoreTextMatch(currentSearch, r.name, `${r.description || ''} ${stopNames}`);
+            const localizedDesc = formatLocalizedRouteDescription(r.description || '');
+            const matchScore = scoreTextMatch(currentSearch, r.name, `${r.description || ''} ${localizedDesc} ${stopNames}`);
             return { route: r, score: matchScore };
         })
         .filter(item => item.score > 0)
@@ -1537,9 +1850,11 @@ function renderSearchSuggestions(q) {
     const combinedEntries = [];
 
     allRoutes.forEach(r => {
-        const s = scoreTextMatch(query, r.name, `${r.description || ''}`);
+        const localizedDesc = formatLocalizedRouteDescription(r.description || '');
+        const s = scoreTextMatch(query, r.name, `${r.description || ''} ${localizedDesc}`);
         if (s > 0) {
             const safeColor = safeUserColor(r.color, '#E63E21');
+            const badgeText = (window.DonRuteroI18n && window.DonRuteroI18n.isEn()) ? 'Route' : 'Ruta';
             combinedEntries.push({
                 score: s + 8,
                 html: `
@@ -1550,8 +1865,8 @@ function renderSearchSuggestions(q) {
                         <div class="suggestion-content">
                             <div class="suggestion-title">${escapeUserHtml(r.name)}</div>
                             <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                                <span class="suggestion-badge" style="background: ${safeColor}15; color: ${safeColor};">Ruta</span>
-                                <span class="suggestion-subtitle">${escapeUserHtml(r.description || 'Ruta de autobús urbano en Mazatlán')}</span>
+                                <span class="suggestion-badge" style="background: ${safeColor}15; color: ${safeColor};">${badgeText}</span>
+                                <span class="suggestion-subtitle">${escapeUserHtml(formatLocalizedRouteDescription(r.description || 'Ruta de autobús urbano en Mazatlán'))}</span>
                             </div>
                         </div>
                     </div>
@@ -1687,6 +2002,9 @@ function renderSearchedLocationPin(label, lat, lng) {
           className: 'rutero-map-label',
           offset: [0, -2]
       });
+    if (typeof drawSearchRadiusCircle === 'function') {
+        drawSearchRadiusCircle(lat, lng, window.nearbySearchRadiusMeters || 800);
+    }
 }
 
 function selectStopSuggestion(stopJsonStr) {
@@ -1764,6 +2082,8 @@ function selectColoniaSuggestion(colJsonStr) {
 // ==========================================================
 let selectedOrigin = null;
 let selectedDestination = null;
+let tripMaxWalkMeters = 1000;
+let tripSortMode = 'recommended';
 
 // Destinos turísticos icónicos de Mazatlán (solo atractivos clave para visitantes)
 const TOURIST_SPOTLIGHT_DESTINATIONS = [
@@ -1860,18 +2180,22 @@ function clearTripPlanner({ silent = false } = {}) {
     selectedOrigin = null;
     selectedDestination = null;
     window._tripComputedOptions = [];
+    window._tripRawCandidates = [];
+    window._tripMeta = null;
 
     const origInput = document.getElementById('origin-input');
     const destInput = document.getElementById('destination-input');
     const origSug = document.getElementById('origin-suggestions');
     const destSug = document.getElementById('destination-suggestions');
     const resultsContainer = document.getElementById('trip-results-container');
+    const sortTabs = document.getElementById('trip-sort-tabs');
 
     if (origInput) origInput.value = '';
     if (destInput) destInput.value = '';
     if (origSug) origSug.style.display = 'none';
     if (destSug) destSug.style.display = 'none';
     if (resultsContainer) resultsContainer.innerHTML = '';
+    if (sortTabs) sortTabs.style.display = 'none';
 
     clearTripMapMarkers({ clearLocationMarker: true });
     clearMapDrawings();
@@ -1939,6 +2263,7 @@ function switchSidebarMode(mode) {
             resetSidebarScrollTop(0);
         }
     } else {
+        if (compareModeActive) toggleCompareMode(false);
         if (tabPlan) tabPlan.classList.add('active');
         if (tabRutas) tabRutas.classList.remove('active');
         if (secPlan) secPlan.style.display = 'flex';
@@ -1993,8 +2318,45 @@ function enableTripMapPickMode(mode, { silent = false } = {}) {
     }
 }
 
+function setTripWalkRadius(meters) {
+    const parsed = Number(meters);
+    tripMaxWalkMeters = (parsed === 300 || parsed === 500 || parsed === 1000) ? parsed : 1000;
+    document.querySelectorAll('.trip-radius-pill').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.walkRadius) === tripMaxWalkMeters);
+    });
+    if (selectedOrigin && selectedDestination) {
+        calculateTripRoute();
+    }
+}
+
+function widenTripWalkAndRetry() {
+    setTripWalkRadius(1000);
+}
+
+function setTripSortMode(mode) {
+    tripSortMode = (mode === 'walk' || mode === 'fastest') ? mode : 'recommended';
+    document.querySelectorAll('.trip-sort-tab').forEach((tab) => {
+        const isActive = tab.dataset.sortMode === tripSortMode;
+        tab.classList.toggle('active', isActive);
+        tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    if (Array.isArray(window._tripRawCandidates) && window._tripRawCandidates.length > 0) {
+        renderCalculatedTripResults();
+    }
+}
+
 function setupTripPlannerListeners() {
     renderTouristQuickChips();
+    document.querySelectorAll('.trip-radius-pill').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.walkRadius) === tripMaxWalkMeters);
+        btn.addEventListener('click', () => setTripWalkRadius(btn.dataset.walkRadius));
+    });
+    document.querySelectorAll('.trip-sort-tab').forEach((tab) => {
+        const isActive = tab.dataset.sortMode === tripSortMode;
+        tab.classList.toggle('active', isActive);
+        tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        tab.addEventListener('click', () => setTripSortMode(tab.dataset.sortMode));
+    });
     const origInput = document.getElementById('origin-input');
     const destInput = document.getElementById('destination-input');
     const btnMyLocation = document.getElementById('btn-use-mylocation');
@@ -2337,391 +2699,621 @@ function estimateTripMinutes(walkMeters, busMeters, transferCount = 0, trafficMe
 
 window._tripComputedOptions = [];
 
-function calculateTripRoute() {
+let _routingWorker = null;
+let _routingWorkerFailed = false;
+let _routingWorkerSeq = 0;
+let _routingWorkerPending = new Map();
+let _routingWorkerCatalogSignature = '';
+let _latestTripCalcSeq = 0;
+
+function syncRoutingWorkerCatalog(routes) {
+    if (!Array.isArray(routes) || routes.length === 0) return;
+    const worker = getRoutingWorker();
+    if (!worker) return;
+
+    const sig = routes.map(r => `${r.id}:${r.coordinatesList?.length || 0}`).join(',');
+    if (sig === _routingWorkerCatalogSignature) return;
+    _routingWorkerCatalogSignature = sig;
+
+    const compact = routes
+        .filter(r => Array.isArray(r.coordinatesList) && r.coordinatesList.length > 0)
+        .map(r => ({
+            id: r.id,
+            coords: r.coordinatesList.map(c => [c.latitude, c.longitude])
+        }));
+    try {
+        worker.postMessage({ type: 'SET_CATALOG', routes: compact });
+    } catch (_) {
+        _routingWorkerFailed = true;
+    }
+}
+
+function getRoutingWorker() {
+    if (_routingWorkerFailed || typeof Worker === 'undefined' || window.location.protocol === 'file:') {
+        return null;
+    }
+    if (_routingWorker) return _routingWorker;
+
+    try {
+        const w = new Worker('js/routing-worker.js');
+        w.addEventListener('message', (e) => {
+            const msg = e.data || {};
+            if (msg.type !== 'TRIP_RESULT') return;
+            const pending = _routingWorkerPending.get(msg.requestId);
+            if (!pending) return;
+            _routingWorkerPending.delete(msg.requestId);
+            clearTimeout(pending.timer);
+            if (msg.ok) {
+                pending.resolve(msg.payload);
+            } else {
+                pending.reject(new Error(msg.error || 'Worker error'));
+            }
+        });
+        w.addEventListener('error', (err) => {
+            _routingWorkerFailed = true;
+            for (const pending of _routingWorkerPending.values()) {
+                clearTimeout(pending.timer);
+                pending.reject(err);
+            }
+            _routingWorkerPending.clear();
+            try { w.terminate(); } catch (_) {}
+            _routingWorker = null;
+        });
+        _routingWorker = w;
+        if (Array.isArray(allRoutes) && allRoutes.length > 0) {
+            syncRoutingWorkerCatalog(allRoutes);
+        }
+        return _routingWorker;
+    } catch (_) {
+        _routingWorkerFailed = true;
+        return null;
+    }
+}
+
+function computeTripCandidatesSync(origin, destination, maxBoardWalk) {
+    const directWalkDist = calculateDistanceMeters(origin.lat, origin.lng, destination.lat, destination.lng);
+    const MAX_BOARD_WALK = maxBoardWalk || 1000;
+
+    const routeMetrics = allRoutes
+        .filter(r => Array.isArray(r.coordinatesList) && r.coordinatesList.length > 0)
+        .map(r => {
+            const origInfo = findClosestPointOnRoute(r, origin.lat, origin.lng);
+            const destInfo = findClosestPointOnRoute(r, destination.lat, destination.lng);
+            const origCandidates = origInfo.dist <= MAX_BOARD_WALK
+                ? findRouteCandidates(r, origin.lat, origin.lng, MAX_BOARD_WALK)
+                : [];
+            const destCandidates = destInfo.dist <= MAX_BOARD_WALK
+                ? findRouteCandidates(r, destination.lat, destination.lng, MAX_BOARD_WALK)
+                : [];
+            return { route: r, origInfo, destInfo, origCandidates, destCandidates };
+        });
+
+    const directCandidates = routeMetrics
+        .filter(m => m.origInfo.dist <= MAX_BOARD_WALK && m.destInfo.dist <= MAX_BOARD_WALK)
+        .map(m => {
+            const coords = m.route.coordinatesList;
+            const oCands = m.origCandidates.length > 0 ? m.origCandidates : [m.origInfo];
+            const dCands = m.destCandidates.length > 0 ? m.destCandidates : [m.destInfo];
+
+            let bestPair = {
+                origInfo: m.origInfo,
+                destInfo: m.destInfo,
+                forwardDist: Infinity,
+                segmentCoords: null,
+                pairCost: Infinity
+            };
+
+            for (const oc of oCands) {
+                for (const dc of dCands) {
+                    const loopInfo = getForwardLoopMetrics(coords, oc, dc);
+                    const rideCost = isFinite(loopInfo.forwardDist) ? loopInfo.forwardDist * 0.28 : 999999;
+                    const cost = (oc.dist + dc.dist) * 2.2 + rideCost;
+                    if (cost < bestPair.pairCost) {
+                        bestPair = {
+                            origInfo: oc,
+                            destInfo: dc,
+                            forwardDist: loopInfo.forwardDist,
+                            segmentCoords: loopInfo.segmentCoords,
+                            pairCost: cost
+                        };
+                    }
+                }
+            }
+
+            const totalWalk = bestPair.origInfo.dist + bestPair.destInfo.dist;
+            return {
+                routeId: m.route.id,
+                origInfo: bestPair.origInfo,
+                destInfo: bestPair.destInfo,
+                oCands,
+                travelCoords: bestPair.segmentCoords,
+                onBusDist: bestPair.forwardDist,
+                totalWalk,
+                score: totalWalk + (isFinite(bestPair.forwardDist) ? bestPair.forwardDist * 0.08 : 50000)
+            };
+        })
+        .sort((a, b) => a.score - b.score);
+
+    const bestDirect = directCandidates[0] || null;
+    const bestDirectWalk = bestDirect ? bestDirect.totalWalk : Infinity;
+    const bestDirectBusDist = (bestDirect && isFinite(bestDirect.onBusDist)) ? bestDirect.onBusDist : Infinity;
+    const needTransfers = directCandidates.length === 0 || bestDirectWalk > Math.min(800, MAX_BOARD_WALK);
+    const transferCandidates = [];
+
+    if (needTransfers) {
+        const TRANSFER_PENALTY = 1800;
+        const origRoutes = routeMetrics.filter(m => m.origInfo.dist <= MAX_BOARD_WALK);
+        const destRoutes = routeMetrics.filter(m => m.destInfo.dist <= MAX_BOARD_WALK);
+
+        for (const candA of origRoutes) {
+            for (const candB of destRoutes) {
+                if (candA.route.id === candB.route.id) continue;
+                const candidateTransfers = findCandidateTransferPoints(candA.route, candB.route, 6);
+                if (candidateTransfers.length === 0) continue;
+
+                const oCandsA = candA.origCandidates.length > 0 ? candA.origCandidates : [candA.origInfo];
+                const dCandsB = candB.destCandidates.length > 0 ? candB.destCandidates : [candB.destInfo];
+                let bestPairOption = null;
+
+                for (const transfer of candidateTransfers) {
+                    const transferPtA = { lat: transfer.latA, lng: transfer.lngA, segIdx: transfer.segA, t: transfer.tA };
+                    const transferPtB = { lat: transfer.latB, lng: transfer.lngB, segIdx: transfer.segB, t: transfer.tB };
+
+                    let bestOrigA = candA.origInfo;
+                    let bestSegA = null;
+                    let bestDistA = Infinity;
+                    let bestCostA = Infinity;
+                    for (const oc of oCandsA) {
+                        const loopA = getForwardLoopMetrics(candA.route.coordinatesList, oc, transferPtA);
+                        const rideA = isFinite(loopA.forwardDist) ? loopA.forwardDist * 0.28 : 999999;
+                        const costA = oc.dist * 2.2 + rideA;
+                        if (costA < bestCostA) {
+                            bestCostA = costA;
+                            bestOrigA = oc;
+                            bestSegA = loopA.segmentCoords;
+                            bestDistA = loopA.forwardDist;
+                        }
+                    }
+
+                    let bestDestB = candB.destInfo;
+                    let bestSegB = null;
+                    let bestDistB = Infinity;
+                    let bestCostB = Infinity;
+                    for (const dc of dCandsB) {
+                        const loopB = getForwardLoopMetrics(candB.route.coordinatesList, transferPtB, dc);
+                        const rideB = isFinite(loopB.forwardDist) ? loopB.forwardDist * 0.28 : 999999;
+                        const costB = dc.dist * 2.2 + rideB;
+                        if (costB < bestCostB) {
+                            bestCostB = costB;
+                            bestDestB = dc;
+                            bestSegB = loopB.segmentCoords;
+                            bestDistB = loopB.forwardDist;
+                        }
+                    }
+
+                    if (!isFinite(bestDistA) || !isFinite(bestDistB)) continue;
+
+                    const totalBusDist = bestDistA + bestDistB;
+                    const totalWalk = bestOrigA.dist + transfer.walkDist + bestDestB.dist;
+                    const candidateScore = bestOrigA.dist + transfer.walkDist * 1.5 + bestDestB.dist + totalBusDist * 0.08 + TRANSFER_PENALTY;
+
+                    if (!bestPairOption || candidateScore < bestPairOption.score) {
+                        bestPairOption = {
+                            transfer,
+                            transferPtB,
+                            bestOrigA,
+                            bestDestB,
+                            bestSegA,
+                            bestSegB,
+                            totalBusDist,
+                            totalWalk,
+                            score: candidateScore
+                        };
+                    }
+                }
+
+                if (!bestPairOption) continue;
+
+                if (bestDirect) {
+                    const walkSaved = bestDirectWalk - bestPairOption.totalWalk;
+                    if (walkSaved < 350) continue;
+                    if (isFinite(bestDirectBusDist) && bestPairOption.totalBusDist > bestDirectBusDist * 1.65 + 4000) continue;
+                }
+
+                transferCandidates.push({
+                    routeIdA: candA.route.id,
+                    routeIdB: candB.route.id,
+                    transfer: bestPairOption.transfer,
+                    transferPtB: bestPairOption.transferPtB,
+                    origInfo: bestPairOption.bestOrigA,
+                    destInfo: bestPairOption.bestDestB,
+                    oCandsA,
+                    travelCoordsA: bestPairOption.bestSegA,
+                    travelCoordsB: bestPairOption.bestSegB,
+                    onBusDist: bestPairOption.totalBusDist,
+                    totalWalk: bestPairOption.totalWalk,
+                    score: bestPairOption.score
+                });
+            }
+        }
+        transferCandidates.sort((a, b) => a.score - b.score);
+    }
+
+    return {
+        directWalkDist,
+        maxWalk: MAX_BOARD_WALK,
+        nearestSummary: routeMetrics.map(m => ({ routeId: m.route.id, origDist: m.origInfo.dist, destDist: m.destInfo.dist })),
+        directCandidates: directCandidates.slice(0, 6),
+        transferCandidates: transferCandidates.slice(0, 5)
+    };
+}
+
+async function computeTripCandidatesAsync(origin, destination, maxBoardWalk) {
+    const worker = getRoutingWorker();
+    if (!worker || !_routingWorkerCatalogSignature) {
+        return computeTripCandidatesSync(origin, destination, maxBoardWalk);
+    }
+
+    try {
+        syncRoutingWorkerCatalog(allRoutes);
+        return await new Promise((resolve, reject) => {
+            const requestId = ++_routingWorkerSeq;
+            const timer = setTimeout(() => {
+                _routingWorkerPending.delete(requestId);
+                reject(new Error('Worker timeout'));
+            }, 3500);
+            _routingWorkerPending.set(requestId, { resolve, reject, timer });
+            worker.postMessage({
+                type: 'CALCULATE_TRIP',
+                requestId,
+                origLat: origin.lat,
+                origLng: origin.lng,
+                destLat: destination.lat,
+                destLng: destination.lng,
+                maxBoardWalk
+            });
+        });
+    } catch (err) {
+        console.warn('Web Worker de ruteo usó fallback síncrono:', err);
+        return computeTripCandidatesSync(origin, destination, maxBoardWalk);
+    }
+}
+
+function enrichRawTripResults(rawPayload, origin) {
+    const routeById = new Map(allRoutes.map(r => [Number(r.id), r]));
+
+    const directOptions = (rawPayload.directCandidates || []).map(cand => {
+        const route = routeById.get(Number(cand.routeId));
+        if (!route) return null;
+        const onBusDist = Number.isFinite(cand.onBusDist) ? cand.onBusDist : Infinity;
+        const dirInfo = getBoardingDirectionInfo(route, cand.origInfo, origin.lat, origin.lng, cand.oCands || []);
+        const trafficInfo = computeRouteTrafficMetrics(cand.travelCoords, onBusDist);
+        const estimatedMin = estimateTripMinutes(cand.totalWalk, onBusDist, 0, trafficInfo);
+
+        return {
+            type: 'direct',
+            routeA: route,
+            origInfo: cand.origInfo,
+            destInfo: cand.destInfo,
+            travelCoords: cand.travelCoords,
+            onBusDist,
+            totalWalk: cand.totalWalk,
+            estimatedMin,
+            trafficInfo,
+            dirInfo,
+            boardLabel: findNearestStopLabel(route, cand.origInfo.lat, cand.origInfo.lng),
+            alightLabel: findNearestStopLabel(route, cand.destInfo.lat, cand.destInfo.lng),
+            normalPrice: getRouteNormalPrice(route),
+            studentPrice: getRouteStudentPrice(route),
+            totalPrice: getActiveRoutePrice(route),
+            score: cand.score
+        };
+    }).filter(Boolean);
+
+    const transferOptions = (rawPayload.transferCandidates || []).map(cand => {
+        const routeA = routeById.get(Number(cand.routeIdA));
+        const routeB = routeById.get(Number(cand.routeIdB));
+        if (!routeA || !routeB) return null;
+
+        const onBusDist = Number.isFinite(cand.onBusDist) ? cand.onBusDist : Infinity;
+        const transfer = cand.transfer;
+        const transferLabel =
+            findNearestStopLabel(routeA, transfer.midLat, transfer.midLng) ||
+            findNearestStopLabel(routeB, transfer.midLat, transfer.midLng);
+        const dirInfoA = getBoardingDirectionInfo(routeA, cand.origInfo, origin.lat, origin.lng, cand.oCandsA || []);
+        const dirInfoB = getBoardingDirectionInfo(routeB, cand.transferPtB, transfer.latA, transfer.lngA, []);
+        const combinedLegCoords = [...(cand.travelCoordsA || []), ...(cand.travelCoordsB || [])];
+        const trafficInfo = computeRouteTrafficMetrics(combinedLegCoords, onBusDist);
+        const estimatedMin = estimateTripMinutes(cand.totalWalk, onBusDist > 0 ? onBusDist : Infinity, 1, trafficInfo);
+
+        return {
+            type: 'transfer',
+            routeA,
+            routeB,
+            origInfo: cand.origInfo,
+            destInfo: cand.destInfo,
+            travelCoordsA: cand.travelCoordsA,
+            travelCoordsB: cand.travelCoordsB,
+            onBusDist,
+            totalWalk: cand.totalWalk,
+            estimatedMin,
+            trafficInfo,
+            dirInfo: dirInfoA,
+            dirInfoB,
+            transfer,
+            boardLabel: findNearestStopLabel(routeA, cand.origInfo.lat, cand.origInfo.lng),
+            transferLabel,
+            alightLabel: findNearestStopLabel(routeB, cand.destInfo.lat, cand.destInfo.lng),
+            normalPrice: getRouteNormalPrice(routeA) + getRouteNormalPrice(routeB),
+            studentPrice: getRouteStudentPrice(routeA) + getRouteStudentPrice(routeB),
+            totalPrice: getActiveRoutePrice(routeA) + getActiveRoutePrice(routeB),
+            score: cand.score
+        };
+    }).filter(Boolean);
+
+    const routeMetrics = (rawPayload.nearestSummary || [])
+        .map(item => {
+            const route = routeById.get(Number(item.routeId));
+            return route ? { route, origInfo: { dist: item.origDist }, destInfo: { dist: item.destDist } } : null;
+        })
+        .filter(Boolean);
+
+    return {
+        candidates: [...directOptions, ...transferOptions],
+        meta: {
+            directWalkDist: rawPayload.directWalkDist,
+            routeMetrics,
+            maxWalk: rawPayload.maxWalk
+        }
+    };
+}
+
+async function calculateTripRoute() {
     const container = document.getElementById('trip-results-container');
     if (!container) return;
-    
+
     if (!selectedOrigin || !selectedDestination) {
         showToast('Selecciona un Origen y Destino de las sugerencias o usa tu GPS.', 'error');
         return;
     }
-    
-    container.innerHTML = `<div style="text-align: center; padding: 20px; color: var(--text-muted); font-size: 0.86rem;">Calculando mejores rutas y transbordos...</div>`;
-    
-    setTimeout(() => {
-        const directWalkDist = calculateDistanceMeters(selectedOrigin.lat, selectedOrigin.lng, selectedDestination.lat, selectedDestination.lng);
-        const MAX_BOARD_WALK = 1100;
 
-        const routeMetrics = allRoutes
-            .filter(r => Array.isArray(r.coordinatesList) && r.coordinatesList.length > 0)
-            .map(r => {
-                const origInfo = findClosestPointOnRoute(r, selectedOrigin.lat, selectedOrigin.lng);
-                const destInfo = findClosestPointOnRoute(r, selectedDestination.lat, selectedDestination.lng);
-                const origCandidates = origInfo.dist <= MAX_BOARD_WALK
-                    ? findRouteCandidates(r, selectedOrigin.lat, selectedOrigin.lng, MAX_BOARD_WALK)
-                    : [];
-                const destCandidates = destInfo.dist <= MAX_BOARD_WALK
-                    ? findRouteCandidates(r, selectedDestination.lat, selectedDestination.lng, MAX_BOARD_WALK)
-                    : [];
-                return { route: r, origInfo, destInfo, origCandidates, destCandidates };
-            });
+    const reqSeq = ++_latestTripCalcSeq;
+    const originSnap = Object.assign({}, selectedOrigin);
+    const destSnap = Object.assign({}, selectedDestination);
+    const maxWalkSnap = tripMaxWalkMeters || 1000;
 
-        // 1. Opciones directas (emparejando carril/sentido correcto para llegar hacia el destino)
-        const directOptions = routeMetrics
-            .filter(m => m.origInfo.dist <= MAX_BOARD_WALK && m.destInfo.dist <= MAX_BOARD_WALK)
-            .map(m => {
-                const coords = m.route.coordinatesList;
-                const oCands = m.origCandidates.length > 0 ? m.origCandidates : [m.origInfo];
-                const dCands = m.destCandidates.length > 0 ? m.destCandidates : [m.destInfo];
+    const sortTabs = document.getElementById('trip-sort-tabs');
+    if (sortTabs) sortTabs.style.display = 'none';
+    container.innerHTML = `<div style="text-align: center; padding: 20px; color: var(--text-muted); font-size: 0.86rem;">${escapeUserHtml(tUi('trip_calculating'))}</div>`;
 
-                let bestPair = {
-                    origInfo: m.origInfo,
-                    destInfo: m.destInfo,
-                    forwardDist: Infinity,
-                    segmentCoords: null,
-                    pairCost: Infinity
-                };
+    await new Promise(r => setTimeout(r, 20));
+    if (reqSeq !== _latestTripCalcSeq) return;
 
-                for (const oc of oCands) {
-                    for (const dc of dCands) {
-                        const loopInfo = getForwardLoopMetrics(coords, oc, dc);
-                        const rideCost = isFinite(loopInfo.forwardDist) ? loopInfo.forwardDist * 0.28 : 999999;
-                        const cost = (oc.dist + dc.dist) * 2.2 + rideCost;
-                        if (cost < bestPair.pairCost) {
-                            bestPair = {
-                                origInfo: oc,
-                                destInfo: dc,
-                                forwardDist: loopInfo.forwardDist,
-                                segmentCoords: loopInfo.segmentCoords,
-                                pairCost: cost
-                            };
-                        }
-                    }
-                }
+    const rawPayload = await computeTripCandidatesAsync(originSnap, destSnap, maxWalkSnap);
+    if (reqSeq !== _latestTripCalcSeq) return;
 
-                const dirInfo = getBoardingDirectionInfo(m.route, bestPair.origInfo, selectedOrigin.lat, selectedOrigin.lng, oCands);
-                const totalWalk = bestPair.origInfo.dist + bestPair.destInfo.dist;
-                const trafficInfo = computeRouteTrafficMetrics(bestPair.segmentCoords, bestPair.forwardDist);
-                const estimatedMin = estimateTripMinutes(totalWalk, bestPair.forwardDist, 0, trafficInfo);
+    const enriched = enrichRawTripResults(rawPayload, originSnap);
+    window._tripRawCandidates = enriched.candidates;
+    window._tripMeta = enriched.meta;
+    renderCalculatedTripResults();
+}
 
-                return {
-                    type: 'direct',
-                    routeA: m.route,
-                    origInfo: bestPair.origInfo,
-                    destInfo: bestPair.destInfo,
-                    travelCoords: bestPair.segmentCoords,
-                    onBusDist: bestPair.forwardDist,
-                    estimatedMin,
-                    trafficInfo,
-                    dirInfo,
-                    boardLabel: findNearestStopLabel(m.route, bestPair.origInfo.lat, bestPair.origInfo.lng),
-                    alightLabel: findNearestStopLabel(m.route, bestPair.destInfo.lat, bestPair.destInfo.lng),
-                    normalPrice: getRouteNormalPrice(m.route),
-                    studentPrice: getRouteStudentPrice(m.route),
-                    totalPrice: getActiveRoutePrice(m.route),
-                    score: totalWalk + (isFinite(bestPair.forwardDist) ? bestPair.forwardDist * 0.08 : 50000)
-                };
-            })
-            .sort((a, b) => a.score - b.score);
+function getSortedTripOptions(candidates, sortMode) {
+    const arr = Array.isArray(candidates) ? [...candidates] : [];
+    if (sortMode === 'walk') {
+        return arr.sort((a, b) => {
+            const wa = isFinite(a.totalWalk) ? a.totalWalk : Infinity;
+            const wb = isFinite(b.totalWalk) ? b.totalWalk : Infinity;
+            if (Math.abs(wa - wb) > 15) return wa - wb;
+            return (a.score || 0) - (b.score || 0);
+        });
+    }
+    if (sortMode === 'fastest') {
+        return arr.sort((a, b) => {
+            const ta = isFinite(a.estimatedMin) ? a.estimatedMin : 999;
+            const tb = isFinite(b.estimatedMin) ? b.estimatedMin : 999;
+            if (ta !== tb) return ta - tb;
+            return (a.totalWalk || 0) - (b.totalWalk || 0);
+        });
+    }
+    return arr.sort((a, b) => (a.score || 0) - (b.score || 0));
+}
 
-        // 2. Opciones con 1 transbordo (2 camiones) solo si no hay directa o si ahorran caminata real sin rodeos absurdos
-        const bestDirect = directOptions[0] || null;
-        const bestDirectWalk = bestDirect ? (bestDirect.origInfo.dist + bestDirect.destInfo.dist) : Infinity;
-        const bestDirectBusDist = (bestDirect && isFinite(bestDirect.onBusDist)) ? bestDirect.onBusDist : Infinity;
-        const needTransfers = directOptions.length === 0 || bestDirectWalk > 800;
-        const transferOptions = [];
-        if (needTransfers) {
-            const TRANSFER_PENALTY = 1800;
-            const origRoutes = routeMetrics.filter(m => m.origInfo.dist <= 1000);
-            const destRoutes = routeMetrics.filter(m => m.destInfo.dist <= 1000);
+function renderCalculatedTripResults() {
+    const container = document.getElementById('trip-results-container');
+    if (!container) return;
 
-            for (const candA of origRoutes) {
-                for (const candB of destRoutes) {
-                    if (candA.route.id === candB.route.id) continue;
-                    const candidateTransfers = findCandidateTransferPoints(candA.route, candB.route, 6);
-                    if (candidateTransfers.length === 0) continue;
+    const candidates = Array.isArray(window._tripRawCandidates) ? window._tripRawCandidates : [];
+    const meta = window._tripMeta || { directWalkDist: Infinity, routeMetrics: [], maxWalk: tripMaxWalkMeters || 1000 };
+    const sortTabs = document.getElementById('trip-sort-tabs');
 
-                    const oCandsA = candA.origCandidates.length > 0 ? candA.origCandidates : [candA.origInfo];
-                    const dCandsB = candB.destCandidates.length > 0 ? candB.destCandidates : [candB.destInfo];
-                    let bestPairOption = null;
+    const sorted = getSortedTripOptions(candidates, tripSortMode).slice(0, 4);
+    window._tripComputedOptions = sorted;
+    if (sortTabs) sortTabs.style.display = sorted.length > 0 ? 'grid' : 'none';
 
-                    for (const transfer of candidateTransfers) {
-                        const transferPtA = { lat: transfer.latA, lng: transfer.lngA, segIdx: transfer.segA, t: transfer.tA };
-                        const transferPtB = { lat: transfer.latB, lng: transfer.lngB, segIdx: transfer.segB, t: transfer.tB };
+    let html = '';
+    html += formatNightScheduleBannerHtml(getMazatlanServiceScheduleNotice());
+    html += formatTripTrafficSummaryHtml();
+    if (meta.directWalkDist <= 350) {
+        const walkMinsEst = Math.max(1, Math.round(meta.directWalkDist / 80));
+        html += `
+            <div class="location-status-banner" style="margin-bottom: 4px;">
+                <div>${escapeUserHtml(tUi('trip_walkable_hint', { m: Math.round(meta.directWalkDist), min: walkMinsEst }))}</div>
+            </div>
+        `;
+    }
 
-                        let bestOrigA = candA.origInfo;
-                        let bestSegA = null;
-                        let bestDistA = Infinity;
-                        let bestCostA = Infinity;
-                        for (const oc of oCandsA) {
-                            const loopA = getForwardLoopMetrics(candA.route.coordinatesList, oc, transferPtA);
-                            const rideA = isFinite(loopA.forwardDist) ? loopA.forwardDist * 0.28 : 999999;
-                            const costA = oc.dist * 2.2 + rideA;
-                            if (costA < bestCostA) {
-                                bestCostA = costA;
-                                bestOrigA = oc;
-                                bestSegA = loopA.segmentCoords;
-                                bestDistA = loopA.forwardDist;
-                            }
-                        }
+    if (sorted.length === 0) {
+        const routeMetrics = meta.routeMetrics || [];
+        const bestOrig = [...routeMetrics].sort((a, b) => a.origInfo.dist - b.origInfo.dist)[0];
+        const bestDest = [...routeMetrics].sort((a, b) => a.destInfo.dist - b.destInfo.dist)[0];
+        const origHint = bestOrig ? escapeUserHtml(tUi('trip_near_origin', { name: bestOrig.route.name, d: formatDistanceInfo(bestOrig.origInfo.dist) })) : '';
+        const destHint = bestDest ? escapeUserHtml(tUi('trip_near_dest', { name: bestDest.route.name, d: formatDistanceInfo(bestDest.destInfo.dist) })) : '';
+        const widenBtnHtml = meta.maxWalk < 1000
+            ? `<button type="button" class="btn btn-secondary" style="align-self:flex-start; padding:6px 12px; font-size:0.76rem; margin-top:2px;" onclick="widenTripWalkAndRetry()">${escapeUserHtml(tUi('trip_widen_btn'))}</button>`
+            : '';
 
-                        let bestDestB = candB.destInfo;
-                        let bestSegB = null;
-                        let bestDistB = Infinity;
-                        let bestCostB = Infinity;
-                        for (const dc of dCandsB) {
-                            const loopB = getForwardLoopMetrics(candB.route.coordinatesList, transferPtB, dc);
-                            const rideB = isFinite(loopB.forwardDist) ? loopB.forwardDist * 0.28 : 999999;
-                            const costB = dc.dist * 2.2 + rideB;
-                            if (costB < bestCostB) {
-                                bestCostB = costB;
-                                bestDestB = dc;
-                                bestSegB = loopB.segmentCoords;
-                                bestDistB = loopB.forwardDist;
-                            }
-                        }
-
-                        if (!isFinite(bestDistA) || !isFinite(bestDistB)) continue;
-
-                        const totalBusDist = bestDistA + bestDistB;
-                        const totalWalk = bestOrigA.dist + transfer.walkDist + bestDestB.dist;
-                        const candidateScore = bestOrigA.dist + transfer.walkDist * 1.5 + bestDestB.dist + totalBusDist * 0.08 + TRANSFER_PENALTY;
-
-                        if (!bestPairOption || candidateScore < bestPairOption.score) {
-                            bestPairOption = {
-                                transfer,
-                                transferPtB,
-                                bestOrigA,
-                                bestDestB,
-                                bestSegA,
-                                bestSegB,
-                                totalBusDist,
-                                totalWalk,
-                                score: candidateScore
-                            };
-                        }
-                    }
-
-                    if (!bestPairOption) continue;
-
-                    // Si ya hay ruta directa, descartar transbordos que no ahorran caminata real o dan un rodeo exagerado
-                    if (bestDirect) {
-                        const walkSaved = bestDirectWalk - bestPairOption.totalWalk;
-                        if (walkSaved < 350) continue;
-                        if (isFinite(bestDirectBusDist) && bestPairOption.totalBusDist > bestDirectBusDist * 1.65 + 4000) continue;
-                    }
-
-                    const { transfer, transferPtB, bestOrigA, bestDestB, bestSegA, bestSegB, totalBusDist, totalWalk, score } = bestPairOption;
-                    const transferLabel =
-                        findNearestStopLabel(candA.route, transfer.midLat, transfer.midLng) ||
-                        findNearestStopLabel(candB.route, transfer.midLat, transfer.midLng);
-
-                    const dirInfoA = getBoardingDirectionInfo(candA.route, bestOrigA, selectedOrigin.lat, selectedOrigin.lng, oCandsA);
-                    const dirInfoB = getBoardingDirectionInfo(candB.route, transferPtB, transfer.latA, transfer.lngA, []);
-                    const combinedLegCoords = [...(bestSegA || []), ...(bestSegB || [])];
-                    const trafficInfo = computeRouteTrafficMetrics(combinedLegCoords, totalBusDist);
-                    const estimatedMin = estimateTripMinutes(totalWalk, totalBusDist > 0 ? totalBusDist : Infinity, 1, trafficInfo);
-
-                    transferOptions.push({
-                        type: 'transfer',
-                        routeA: candA.route,
-                        routeB: candB.route,
-                        origInfo: bestOrigA,
-                        destInfo: bestDestB,
-                        travelCoordsA: bestSegA,
-                        travelCoordsB: bestSegB,
-                        onBusDist: totalBusDist,
-                        estimatedMin,
-                        trafficInfo,
-                        dirInfo: dirInfoA,
-                        dirInfoB,
-                        transfer,
-                        boardLabel: findNearestStopLabel(candA.route, bestOrigA.lat, bestOrigA.lng),
-                        transferLabel,
-                        alightLabel: findNearestStopLabel(candB.route, bestDestB.lat, bestDestB.lng),
-                        normalPrice: getRouteNormalPrice(candA.route) + getRouteNormalPrice(candB.route),
-                        studentPrice: getRouteStudentPrice(candA.route) + getRouteStudentPrice(candB.route),
-                        totalPrice: getActiveRoutePrice(candA.route) + getActiveRoutePrice(candB.route),
-                        score
-                    });
-                }
-            }
-            transferOptions.sort((a, b) => a.score - b.score);
-        }
-
-        const combined = [...directOptions.slice(0, 3), ...transferOptions.slice(0, 2)]
-            .sort((a, b) => a.score - b.score)
-            .slice(0, 4);
-
-        window._tripComputedOptions = combined;
-
-        let html = '';
-        html += formatNightScheduleBannerHtml(getMazatlanServiceScheduleNotice());
-        html += formatTripTrafficSummaryHtml();
-        if (directWalkDist <= 350) {
-            html += `
-                <div class="location-status-banner" style="margin-bottom: 4px;">
-                    <div>Tu destino está a <strong>${Math.round(directWalkDist)} m</strong> (~${Math.max(1, Math.round(directWalkDist / 80))} min caminando). Puedes llegar a pie sin tomar camión.</div>
+        html += `
+            <div class="location-status-banner warning" style="flex-direction:column; gap:6px;">
+                <div style="font-weight:700;">${escapeUserHtml(tUi('trip_no_routes_title', { d: formatDistanceInfo(meta.maxWalk) }))}</div>
+                <div style="font-size:0.78rem; line-height:1.45;">
+                    ${escapeUserHtml(tUi('trip_no_routes_desc', { d: formatDistanceInfo(meta.maxWalk) }))}<br>
+                    ${origHint}<br>${destHint}
                 </div>
-            `;
-        }
+                ${widenBtnHtml}
+            </div>
+        `;
+        container.innerHTML = html;
+        return;
+    }
 
-        if (combined.length === 0) {
-            const bestOrig = [...routeMetrics].sort((a, b) => a.origInfo.dist - b.origInfo.dist)[0];
-            const bestDest = [...routeMetrics].sort((a, b) => a.destInfo.dist - b.destInfo.dist)[0];
-            const origHint = bestOrig ? `Cerca del origen: <strong>${escapeUserHtml(bestOrig.route.name)}</strong> (${formatDistanceInfo(bestOrig.origInfo.dist)}).` : '';
-            const destHint = bestDest ? `Cerca del destino: <strong>${escapeUserHtml(bestDest.route.name)}</strong> (${formatDistanceInfo(bestDest.destInfo.dist)}).` : '';
+    const bestLabelPrefix = tripSortMode === 'walk'
+        ? tUi('trip_best_walk')
+        : (tripSortMode === 'fastest' ? tUi('trip_best_fastest') : tUi('trip_best_recommended'));
+
+    html += `<div style="font-size:0.8rem; font-weight:700; color:var(--text-secondary); margin:2px 0 4px 0;">${escapeUserHtml(tUi('trip_options_found', { n: sorted.length }))}</div>`;
+
+    sorted.forEach((opt, idx) => {
+        const isBest = idx === 0;
+        const timeLabel = opt.estimatedMin ? `~${opt.estimatedMin} min` : '';
+        const walkLabel = isFinite(opt.totalWalk) ? tUi('trip_walk_unit', { d: formatDistanceInfo(opt.totalWalk) }) : '';
+        const kmText = (opt.onBusDist && isFinite(opt.onBusDist)) ? tUi('trip_bus_km', { km: (opt.onBusDist / 1000).toFixed(1) }) : '';
+        const trafficBadgeHtml = formatOptionTrafficBadgeHtml(opt.trafficInfo);
+        const normalWord = tUi('fare_normal');
+        const stuShort = tUi('fare_student_short');
+        const tripFareHtml = fareMode === 'student'
+            ? `<div class="route-fare-group"><span class="route-fare student-active">$${opt.studentPrice.toFixed(2)}</span><span style="font-size:0.65rem;color:var(--text-muted);">${escapeUserHtml(normalWord)} $${opt.normalPrice.toFixed(2)}</span></div>`
+            : `<div class="route-fare-group"><span class="route-fare">$${opt.normalPrice.toFixed(2)}</span><span class="route-fare-student">${escapeUserHtml(stuShort)} $${opt.studentPrice.toFixed(2)}</span></div>`;
+
+        if (opt.type === 'direct') {
+            const r = opt.routeA;
+            const directWord = tUi('trip_direct');
+            const badgeText = isBest ? `${bestLabelPrefix} · ${directWord}` : directWord;
+            const boardPlace = opt.boardLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.boardLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
+            const alightPlace = opt.alightLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.alightLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
 
             html += `
-                <div class="location-status-banner warning" style="flex-direction:column; gap:6px;">
-                    <div style="font-weight:700;">Sin ruta directa ni conexión con 1 transbordo</div>
-                    <div style="font-size:0.78rem; line-height:1.45;">
-                        Uno o ambos puntos quedan a más de 1.1 km de los recorridos registrados.<br>
-                        ${origHint}<br>${destHint}
-                    </div>
-                </div>
-            `;
-            container.innerHTML = html;
-            return;
-        }
-
-        html += `<div style="font-size:0.8rem; font-weight:700; color:var(--text-secondary); margin:2px 0 4px 0;">Opciones encontradas (${combined.length}):</div>`;
-
-        combined.forEach((opt, idx) => {
-            const isBest = idx === 0;
-            const timeLabel = opt.estimatedMin ? `~${opt.estimatedMin} min` : '';
-            const kmText = (opt.onBusDist && isFinite(opt.onBusDist)) ? `${(opt.onBusDist / 1000).toFixed(1)} km en camión` : '';
-            const trafficBadgeHtml = formatOptionTrafficBadgeHtml(opt.trafficInfo);
-            const tripFareHtml = fareMode === 'student'
-                ? `<div class="route-fare-group"><span class="route-fare student-active">$${opt.studentPrice.toFixed(2)}</span><span style="font-size:0.65rem;color:var(--text-muted);">Normal $${opt.normalPrice.toFixed(2)}</span></div>`
-                : `<div class="route-fare-group"><span class="route-fare">$${opt.normalPrice.toFixed(2)}</span><span class="route-fare-student">Est. $${opt.studentPrice.toFixed(2)}</span></div>`;
-
-            if (opt.type === 'direct') {
-                const r = opt.routeA;
-                const badgeText = isBest ? 'Mejor opción · Directa' : 'Directa';
-                const boardPlace = opt.boardLabel ? `Cerca de ${escapeUserHtml(opt.boardLabel)}` : 'Punto más cercano del trazo';
-                const alightPlace = opt.alightLabel ? `Cerca de ${escapeUserHtml(opt.alightLabel)}` : 'Punto más cercano del trazo';
-
-                html += `
-                    <div class="route-card trip-card" style="border-left: 4px solid ${r.color}; flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
-                        <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
-                            <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                                <div style="background: ${r.color}; width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;"></div>
-                                <div>
-                                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                        <span style="background: ${r.color}15; color: ${r.color}; font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${badgeText}</span>
-                                        ${timeLabel ? `<span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">${timeLabel}${kmText ? ` · ${kmText}` : ''}</span>` : ''}
-                                        ${trafficBadgeHtml}
-                                    </div>
-                                    <h4 style="margin: 4px 0 0 0; font-size: 0.98rem; font-weight: 700; color: var(--text-primary);">${escapeUserHtml(r.name)}</h4>
-                                </div>
-                            </div>
-                            ${tripFareHtml}
-                        </div>
-
-                        <div class="trip-card-details" style="display: none; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; width: 100%;">
-                            <p style="margin: 0 0 10px 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.4;">
-                                ${escapeUserHtml(r.description || 'Autobús urbano en Mazatlán')} · Cada ${r.frequencyMinutes || 10} min aprox.
-                            </p>
-                            <div style="background: var(--bg-surface); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.8rem; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;">
-                                <div style="display: flex; align-items: flex-start; gap: 8px;">
-                                    <span class="planner-dot origin" style="margin-top: 5px;"></span>
-                                    <div>
-                                        <div><strong style="color: var(--success);">Sube:</strong> ${boardPlace}</div>
-                                        <div style="color: var(--text-muted); font-size: 0.74rem;">A ${formatDistanceInfo(opt.origInfo.dist)} desde origen</div>
-                                        ${formatBoardingGuidanceHtml(opt.dirInfo)}
-                                    </div>
-                                </div>
-                                <div style="display: flex; align-items: flex-start; gap: 8px;">
-                                    <span class="planner-dot destination" style="margin-top: 5px;"></span>
-                                    <div>
-                                        <div><strong style="color: var(--danger);">Baja:</strong> ${alightPlace}</div>
-                                        <div style="color: var(--text-muted); font-size: 0.74rem;">A ${formatDistanceInfo(opt.destInfo.dist)} del destino</div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="trip-action-row">
-                                <button type="button" class="btn-onboard-start" style="margin-top:0;flex:1;" onclick="event.stopPropagation(); startOnboardTrip(${idx})">
-                                    <img src="assets/icons/ui_camion.svg" alt="" style="width:15px;height:15px;filter:brightness(0) invert(1);"> Voy a bordo
-                                </button>
-                                <button type="button" class="btn-trip-share" onclick="event.stopPropagation(); shareTripOption(${idx})" title="Compartir cómo llegar por WhatsApp">
-                                    Compartir
-                                </button>
-                            </div>
-                            ${formatTripSavingsHtml(opt)}
-                        </div>
-                    </div>
-                `;
-            } else {
-                const rA = opt.routeA;
-                const rB = opt.routeB;
-                const badgeText = isBest ? 'Mejor opción · 1 transbordo' : '1 transbordo';
-                const boardPlace = opt.boardLabel ? `Cerca de ${escapeUserHtml(opt.boardLabel)}` : 'Punto más cercano';
-                const transferPlace = opt.transferLabel ? `Cerca de ${escapeUserHtml(opt.transferLabel)}` : 'Cruce de ambas rutas';
-                const transferWalk = opt.transfer.walkDist <= 25 ? 'en el mismo cruce' : `caminando ${Math.round(opt.transfer.walkDist)} m`;
-                const alightPlace = opt.alightLabel ? `Cerca de ${escapeUserHtml(opt.alightLabel)}` : 'Punto más cercano';
-
-                html += `
-                    <div class="route-card trip-card" style="border-left: 4px solid var(--primary); flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
-                        <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
-                            <div style="min-width: 0;">
+                <div class="route-card trip-card" style="border-left: 4px solid ${r.color}; flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
+                    <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
+                        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                            <div style="background: ${r.color}; width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;"></div>
+                            <div>
                                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                    <span style="background: var(--primary-light); color: var(--primary); font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${badgeText}</span>
-                                    ${timeLabel ? `<span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">${timeLabel}${kmText ? ` · ${kmText}` : ''}</span>` : ''}
+                                    <span style="background: ${r.color}15; color: ${r.color}; font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${escapeUserHtml(badgeText)}</span>
+                                    ${timeLabel ? `<span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">${timeLabel}${kmText ? ` · ${escapeUserHtml(kmText)}` : ''}</span>` : ''}
+                                    ${walkLabel ? `<span style="font-size: 0.71rem; color: var(--text-muted);">${escapeUserHtml(walkLabel)}</span>` : ''}
                                     ${trafficBadgeHtml}
                                 </div>
-                                <h4 style="margin: 4px 0 0 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); line-height: 1.3;">
-                                    <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rA.color}; margin-right:4px;"></span>${escapeUserHtml(rA.name)}
-                                    <span style="color:var(--text-muted); font-weight:500;"> → </span>
-                                    <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rB.color}; margin-right:4px;"></span>${escapeUserHtml(rB.name)}
-                                </h4>
+                                <h4 style="margin: 4px 0 0 0; font-size: 0.98rem; font-weight: 700; color: var(--text-primary);">${escapeUserHtml(r.name)}</h4>
                             </div>
-                            ${tripFareHtml}
                         </div>
-
-                        <div class="trip-card-details" style="display: none; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; width: 100%;">
-                            <div style="background: var(--bg-surface); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.8rem; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;">
-                                <div style="display: flex; align-items: flex-start; gap: 8px;">
-                                    <span class="planner-dot origin" style="margin-top: 5px;"></span>
-                                    <div>
-                                        <div><strong>1. Toma ${escapeUserHtml(rA.name)}</strong> (${boardPlace})</div>
-                                        <div style="color: var(--text-muted); font-size: 0.74rem;">A ${formatDistanceInfo(opt.origInfo.dist)} desde origen</div>
-                                        ${formatBoardingGuidanceHtml(opt.dirInfo)}
-                                    </div>
-                                </div>
-                                <div style="display: flex; align-items: flex-start; gap: 8px;">
-                                    <span style="width:8px; height:8px; border-radius:50%; background:var(--warning); flex-shrink:0; margin-top:5px;"></span>
-                                    <div>
-                                        <div><strong style="color: #B45309;">2. Transborda a ${escapeUserHtml(rB.name)}</strong> (${transferPlace})</div>
-                                        <div style="color: var(--text-muted); font-size: 0.74rem;">Cambio ${transferWalk}</div>
-                                        ${formatBoardingGuidanceHtml(opt.dirInfoB)}
-                                    </div>
-                                </div>
-                                <div style="display: flex; align-items: flex-start; gap: 8px;">
-                                    <span class="planner-dot destination" style="margin-top: 5px;"></span>
-                                    <div>
-                                        <div><strong style="color: var(--danger);">3. Baja en:</strong> ${alightPlace}</div>
-                                        <div style="color: var(--text-muted); font-size: 0.74rem;">A ${formatDistanceInfo(opt.destInfo.dist)} del destino</div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="trip-action-row">
-                                <button type="button" class="btn-onboard-start" style="margin-top:0;flex:1;" onclick="event.stopPropagation(); startOnboardTrip(${idx})">
-                                    <img src="assets/icons/ui_camion.svg" alt="" style="width:15px;height:15px;filter:brightness(0) invert(1);"> Voy a bordo
-                                </button>
-                                <button type="button" class="btn-trip-share" onclick="event.stopPropagation(); shareTripOption(${idx})" title="Compartir cómo llegar por WhatsApp">
-                                    Compartir
-                                </button>
-                            </div>
-                            ${formatTripSavingsHtml(opt)}
-                        </div>
+                        ${tripFareHtml}
                     </div>
-                `;
-            }
-        });
-        
-        container.innerHTML = html;
-    }, 150);
+
+                    <div class="trip-card-details" style="display: none; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; width: 100%;">
+                        <p style="margin: 0 0 10px 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.4;">
+                            ${escapeUserHtml(formatLocalizedRouteDescription(r.description || 'Autobús urbano en Mazatlán'))} · ${escapeUserHtml(tUi('detail_every_min', { m: r.frequencyMinutes || 10 }))}
+                        </p>
+                        <div style="background: var(--bg-surface); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.8rem; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;">
+                            <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                <span class="planner-dot origin" style="margin-top: 5px;"></span>
+                                <div>
+                                    <div><strong style="color: var(--success);">${escapeUserHtml(tUi('trip_board'))}</strong> ${boardPlace}</div>
+                                    <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_origin', { d: formatDistanceInfo(opt.origInfo.dist) }))}</div>
+                                    ${formatBoardingGuidanceHtml(opt.dirInfo)}
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                <span class="planner-dot destination" style="margin-top: 5px;"></span>
+                                <div>
+                                    <div><strong style="color: var(--danger);">${escapeUserHtml(tUi('trip_alight'))}</strong> ${alightPlace}</div>
+                                    <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_dest', { d: formatDistanceInfo(opt.destInfo.dist) }))}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="trip-action-row">
+                            <button type="button" class="btn-onboard-start" style="margin-top:0;flex:1;" onclick="event.stopPropagation(); startOnboardTrip(${idx})">
+                                <img src="assets/icons/ui_camion.svg" alt="" style="width:15px;height:15px;filter:brightness(0) invert(1);"> ${escapeUserHtml(tUi('trip_onboard_btn'))}
+                            </button>
+                            <button type="button" class="btn-trip-share" onclick="event.stopPropagation(); shareTripOption(${idx})" title="WhatsApp">
+                                ${escapeUserHtml(tUi('trip_share_btn'))}
+                            </button>
+                        </div>
+                        ${formatTripSavingsHtml(opt)}
+                    </div>
+                </div>
+            `;
+        } else {
+            const rA = opt.routeA;
+            const rB = opt.routeB;
+            const transferWord = tUi('trip_transfer');
+            const badgeText = isBest ? `${bestLabelPrefix} · ${transferWord}` : transferWord;
+            const boardPlace = opt.boardLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.boardLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
+            const transferPlace = opt.transferLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.transferLabel })) : escapeUserHtml(tUi('trip_transfer_cross'));
+            const transferWalk = opt.transfer.walkDist <= 25 ? tUi('trip_transfer_same') : tUi('trip_transfer_walk', { m: Math.round(opt.transfer.walkDist) });
+            const alightPlace = opt.alightLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.alightLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
+
+            html += `
+                <div class="route-card trip-card" style="border-left: 4px solid var(--primary); flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
+                    <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
+                        <div style="min-width: 0;">
+                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                <span style="background: var(--primary-light); color: var(--primary); font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${escapeUserHtml(badgeText)}</span>
+                                ${timeLabel ? `<span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">${timeLabel}${kmText ? ` · ${escapeUserHtml(kmText)}` : ''}</span>` : ''}
+                                ${walkLabel ? `<span style="font-size: 0.71rem; color: var(--text-muted);">${escapeUserHtml(walkLabel)}</span>` : ''}
+                                ${trafficBadgeHtml}
+                            </div>
+                            <h4 style="margin: 4px 0 0 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); line-height: 1.3;">
+                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rA.color}; margin-right:4px;"></span>${escapeUserHtml(rA.name)}
+                                <span style="color:var(--text-muted); font-weight:500;"> → </span>
+                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rB.color}; margin-right:4px;"></span>${escapeUserHtml(rB.name)}
+                            </h4>
+                        </div>
+                        ${tripFareHtml}
+                    </div>
+
+                    <div class="trip-card-details" style="display: none; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; width: 100%;">
+                        <div style="background: var(--bg-surface); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 0.8rem; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;">
+                            <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                <span class="planner-dot origin" style="margin-top: 5px;"></span>
+                                <div>
+                                    <div><strong>${escapeUserHtml(tUi('trip_step1_take', { name: rA.name }))}</strong> (${boardPlace})</div>
+                                    <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_origin', { d: formatDistanceInfo(opt.origInfo.dist) }))}</div>
+                                    ${formatBoardingGuidanceHtml(opt.dirInfo)}
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                <span style="width:8px; height:8px; border-radius:50%; background:var(--warning); flex-shrink:0; margin-top:5px;"></span>
+                                <div>
+                                    <div><strong style="color: #B45309;">${escapeUserHtml(tUi('trip_step2_transfer', { name: rB.name }))}</strong> (${transferPlace})</div>
+                                    <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(transferWalk)}</div>
+                                    ${formatBoardingGuidanceHtml(opt.dirInfoB)}
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                <span class="planner-dot destination" style="margin-top: 5px;"></span>
+                                <div>
+                                    <div><strong style="color: var(--danger);">${escapeUserHtml(tUi('trip_step3_alight'))}</strong> ${alightPlace}</div>
+                                    <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_dest', { d: formatDistanceInfo(opt.destInfo.dist) }))}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="trip-action-row">
+                            <button type="button" class="btn-onboard-start" style="margin-top:0;flex:1;" onclick="event.stopPropagation(); startOnboardTrip(${idx})">
+                                <img src="assets/icons/ui_camion.svg" alt="" style="width:15px;height:15px;filter:brightness(0) invert(1);"> ${escapeUserHtml(tUi('trip_onboard_btn'))}
+                            </button>
+                            <button type="button" class="btn-trip-share" onclick="event.stopPropagation(); shareTripOption(${idx})" title="WhatsApp">
+                                ${escapeUserHtml(tUi('trip_share_btn'))}
+                            </button>
+                        </div>
+                        ${formatTripSavingsHtml(opt)}
+                    </div>
+                </div>
+            `;
+        }
+    });
+
+    container.innerHTML = html;
 }
 
 function toggleTripCard(cardEl, optionIdx) {
@@ -2888,6 +3480,7 @@ function viewTripOptionOnMap(opt) {
     if (typeof setPhysicalStopsVisible === 'function') setPhysicalStopsVisible(false);
 
     if (window._tempColoniaMarker) { mapInstance.removeLayer(window._tempColoniaMarker); window._tempColoniaMarker = null; }
+    if (typeof clearSearchRadiusCircle === 'function') clearSearchRadiusCircle();
     if (window._tripOrigMarker) { mapInstance.removeLayer(window._tripOrigMarker); window._tripOrigMarker = null; }
     if (window._tripDestMarker) { mapInstance.removeLayer(window._tripDestMarker); window._tripDestMarker = null; }
 
@@ -3157,8 +3750,8 @@ async function initGoogleAuthIntegration({ forceConfig = false } = {}) {
         if (loginFooter) loginFooter.style.display = googleOnlyMode ? 'none' : 'block';
         if (loginSubtitle) {
             loginSubtitle.textContent = googleOnlyMode
-                ? 'Accede rápido y seguro con tu cuenta de Google'
-                : 'Bienvenido de nuevo a Don Rutero';
+                ? tUi('login_sub_google')
+                : tUi('login_sub_default');
         }
 
         if (regSec) regSec.style.display = hasGoogle ? 'flex' : 'none';
@@ -3173,6 +3766,14 @@ async function initGoogleAuthIntegration({ forceConfig = false } = {}) {
 }
 
 function setupEventListeners() {
+    document.querySelectorAll('.lang-switch-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (window.DonRuteroI18n && typeof window.DonRuteroI18n.setLang === 'function') {
+                window.DonRuteroI18n.setLang(btn.dataset.lang);
+            }
+        });
+    });
+
     // Sidebar toggle -> Abre el Menú Principal Drawer
     const sidebarToggle = document.getElementById('sidebar-toggle');
     if (sidebarToggle) {
@@ -3297,6 +3898,7 @@ function setupEventListeners() {
             if (!e.target.value.trim() && window._tempColoniaMarker && mapInstance) {
                 mapInstance.removeLayer(window._tempColoniaMarker);
                 window._tempColoniaMarker = null;
+                if (typeof clearSearchRadiusCircle === 'function') clearSearchRadiusCircle();
             }
             updateClearSearchBtn();
             filterRoutes(e.target.value);
@@ -3322,6 +3924,14 @@ function setupEventListeners() {
     // Close detail
     const closeBtn = document.getElementById('close-detail-btn');
     if (closeBtn) closeBtn.addEventListener('click', closeDetailPanel);
+
+    // Multi-route compare bar
+    const compareToggleBtn = document.getElementById('btn-toggle-compare-mode');
+    const compareClearBtn = document.getElementById('btn-clear-compare');
+    const compareExitBtn = document.getElementById('btn-exit-compare');
+    if (compareToggleBtn) compareToggleBtn.addEventListener('click', () => toggleCompareMode());
+    if (compareClearBtn) compareClearBtn.addEventListener('click', clearComparedRoutes);
+    if (compareExitBtn) compareExitBtn.addEventListener('click', () => toggleCompareMode(false));
 
     // Filter pills
     document.querySelectorAll('.pill').forEach(pill => {
@@ -3365,11 +3975,11 @@ function setupEventListeners() {
         if (!containerEl) return;
         const { checks } = validateStrongPasswordClient(pwd);
         const rules = [
-            { key: 'len', label: '8+ caracteres' },
-            { key: 'upper', label: '1 mayúscula' },
-            { key: 'lower', label: '1 minúscula' },
-            { key: 'digit', label: '1 número' },
-            { key: 'symbol', label: '1 símbolo (!@#)' }
+            { key: 'len', label: tUi('pwd_len', null, '8+ caracteres') },
+            { key: 'upper', label: tUi('pwd_upper', null, '1 mayúscula') },
+            { key: 'lower', label: tUi('pwd_lower', null, '1 minúscula') },
+            { key: 'digit', label: tUi('pwd_digit', null, '1 número') },
+            { key: 'symbol', label: tUi('pwd_symbol', null, '1 símbolo (!@#)') }
         ];
         containerEl.innerHTML = '';
         rules.forEach((rule) => {
@@ -3835,8 +4445,8 @@ function setupEventListeners() {
             const hasInvalid = /\s|[^a-zA-Z0-9_.-]/.test(val);
             regUsernameNote.style.color = hasInvalid ? '#DC2626' : '';
             regUsernameNote.textContent = hasInvalid
-                ? '⚠️ Sin espacios ni acentos: usa solo letras, números, . _ o -'
-                : 'Sin espacios ni acentos (3–30 caracteres: letras, números, . _ -)';
+                ? tUi('reg_user_invalid')
+                : tUi('reg_user_note');
         });
     }
 
@@ -3846,7 +4456,7 @@ function setupEventListeners() {
         if (regEmailHint) { regEmailHint.style.display = 'none'; regEmailHint.innerHTML = ''; }
         if (regUsernameNote) {
             regUsernameNote.style.color = '';
-            regUsernameNote.textContent = 'Sin espacios ni acentos (3–30 caracteres: letras, números, . _ -)';
+            regUsernameNote.textContent = tUi('reg_user_note');
         }
         if (step1Container) step1Container.style.display = 'flex';
         if (step2Container) step2Container.style.display = 'none';
@@ -3866,12 +4476,42 @@ function setupEventListeners() {
                 const cfg = window._authConfigCache || await Api.getAuthConfig();
                 if (regSubmitBtn.dataset.loading !== '1') {
                     regSubmitBtn.textContent = (cfg && cfg.requireEmailVerification === false)
-                        ? 'Crear cuenta'
-                        : 'Siguiente: Verificar correo';
+                        ? tUi('reg_submit_direct')
+                        : tUi('reg_submit_btn');
                 }
             } catch (_) {}
         }
     });
+
+    window._refreshI18nDynamicForms = () => {
+        if (regPwdRules && regPasswordInput) renderPasswordChecklist(regPwdRules, regPasswordInput.value || '');
+        const chPwdRulesEl = document.getElementById('change-pwd-rules');
+        const chNewPwdEl = document.getElementById('new-password-input');
+        if (chPwdRulesEl && chNewPwdEl) renderPasswordChecklist(chPwdRulesEl, chNewPwdEl.value || '');
+        const rstPwdRulesEl = document.getElementById('reset-pwd-rules');
+        const rstNewPwdEl = document.getElementById('reset-new-password');
+        if (rstPwdRulesEl && rstNewPwdEl) renderPasswordChecklist(rstPwdRulesEl, rstNewPwdEl.value || '');
+        if (regUsernameNote && regUsernameInput) {
+            const hasInvalid = /\s|[^a-zA-Z0-9_.-]/.test(regUsernameInput.value || '');
+            regUsernameNote.textContent = hasInvalid ? tUi('reg_user_invalid') : tUi('reg_user_note');
+        }
+        if (regSubmitBtn && regSubmitBtn.dataset.loading !== '1') {
+            const cfg = window._authConfigCache;
+            regSubmitBtn.textContent = (cfg && cfg.requireEmailVerification === false)
+                ? tUi('reg_submit_direct')
+                : tUi('reg_submit_btn');
+        }
+        const incFormEl = document.getElementById('pulse-incident-form');
+        const incToggleBtn = document.getElementById('toggle-pulse-incident-form');
+        if (incFormEl && incToggleBtn) {
+            const visible = incFormEl.style.display === 'flex';
+            incToggleBtn.textContent = visible ? tUi('close_word') : tUi('notices_report_now');
+        }
+        const liveListEl = document.getElementById('notifications-live-list');
+        if (liveListEl && typeof PulseState !== 'undefined' && Array.isArray(PulseState.activeNotices) && PulseState.activeNotices.length === 0) {
+            liveListEl.innerHTML = `<div class="pulse-empty-hint">${escapeUserHtml(tUi('pulse_empty_notices'))}</div>`;
+        }
+    };
     initGoogleAuthIntegration();
     if (openLogin) openLogin.addEventListener('click', (e) => { 
         e.preventDefault(); 
@@ -4184,7 +4824,7 @@ const menuContentData = {
     'faq': {
         title: 'Preguntas Frecuentes (FAQ)',
         icon: 'assets/icons/ui_campana.svg',
-        body: '• ¿Cuántas rutas tiene Don Rutero?\nContamos con 38 rutas trazadas calle por calle y más de 470 paradas verificadas en colonias, Centro, Zona Dorada, Cerritos y vialidades principales de Mazatlán.\n\n• ¿Cuánto cuesta el pasaje?\nTarifa general: entre $13.00 y $16.00 MXN según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: $3.50 MXN presentando credencial vigente o TIIE. Puedes alternar entre Normal y Estudiante directo en la app.\n\n• ¿Qué hago si no hay un camión directo?\nEn la pestaña "¿Cómo Llego?" el planificador busca también combinaciones con transbordo e indica exactamente en qué parada bajar y abordar el segundo camión.\n\n• ¿Cómo funciona la capa de tráfico y los tiempos estimados?\nPuedes activar el botón "Tráfico" sobre el mapa para ver el flujo en las principales avenidas de Mazatlán (fluido, moderado o lento) y ajustar los minutos estimados del viaje.\n\n• ¿Para qué sirve "¡Vi pasar uno!"?\nSi acabas de ver pasar un camión, tócalo en el detalle de la ruta. Queda marcado en el mapa durante 15 minutos con distancia aproximada respecto a tu parada.\n\n• ¿Cómo funcionan los reportes de bloqueos e incidentes ("3 similares = Alerta")?\nEn la campana de Avisos puedes reportar bloqueos, accidentes, obras, inundaciones, desvíos o escribir otro incidente y su avenida o colonia. Para evitar falsas alarmas, la alerta pública solo se activa cuando 3 usuarios coinciden en el mismo incidente y zona (o usan "+1 Yo igual"), y se retira cuando 2 usuarios confirman "Ya está todo bien".\n\n• ¿Necesito iniciar sesión con Google para usar la app?\nNo. Todas las rutas, paradas, Guías, el planificador y "Voy a bordo" funcionan sin cuenta. Iniciar sesión con Google es opcional, gratuito, en un clic y sin contraseñas.\n\n• ¿Qué pasó con las cuentas creadas antes de activar Google?\nSe reiniciaron las cuentas de prueba de la etapa Beta inicial. Si ya habías entrado antes, solo vuelve a iniciar sesión con tu cuenta de Google y podrás cambiar tu nombre de usuario en tu perfil cuando quieras.\n\n• ¿A qué hora pasan los camiones?\nLa mayoría inicia alrededor de las 5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos según la ruta.'
+        body: '• ¿Cuántas rutas tiene Don Rutero?\nContamos con 38 rutas trazadas calle por calle y más de 545 paradas verificadas en colonias, Centro, Zona Dorada, Cerritos y vialidades principales de Mazatlán.\n\n• ¿Cuánto cuesta el pasaje?\nTarifa general: entre $13.00 y $16.00 MXN según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: $3.50 MXN presentando credencial vigente o TIIE. Puedes alternar entre Normal y Estudiante directo en la app.\n\n• ¿Qué hago si no hay un camión directo?\nEn la pestaña "¿Cómo Llego?" el planificador busca también combinaciones con transbordo e indica exactamente en qué parada bajar y abordar el segundo camión.\n\n• ¿Cómo funciona la capa de tráfico y los tiempos estimados?\nPuedes activar el botón "Tráfico" sobre el mapa para ver el flujo en las principales avenidas de Mazatlán (fluido, moderado o lento) y ajustar los minutos estimados del viaje.\n\n• ¿Para qué sirve "¡Vi pasar uno!"?\nSi acabas de ver pasar un camión, tócalo en el detalle de la ruta. Queda marcado en el mapa durante 15 minutos con distancia aproximada respecto a tu parada.\n\n• ¿Cómo funcionan los reportes de bloqueos e incidentes ("3 similares = Alerta")?\nEn la campana de Avisos puedes reportar bloqueos, accidentes, obras, inundaciones, desvíos o escribir otro incidente y su avenida o colonia. Para evitar falsas alarmas, la alerta pública solo se activa cuando 3 usuarios coinciden en el mismo incidente y zona (o usan "+1 Yo igual"), y se retira cuando 2 usuarios confirman "Ya está todo bien".\n\n• ¿Necesito iniciar sesión con Google para usar la app?\nNo. Todas las rutas, paradas, Guías, el planificador y "Voy a bordo" funcionan sin cuenta. Iniciar sesión con Google es opcional, gratuito, en un clic y sin contraseñas.\n\n• ¿Qué pasó con las cuentas creadas antes de activar Google?\nSe reiniciaron las cuentas de prueba de la etapa Beta inicial. Si ya habías entrado antes, solo vuelve a iniciar sesión con tu cuenta de Google y podrás cambiar tu nombre de usuario en tu perfil cuando quieras.\n\n• ¿A qué hora pasan los camiones?\nLa mayoría inicia alrededor de las 5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos según la ruta.'
     },
     'transporte_mzt': {
         title: 'Guía del Transporte en Mazatlán',
@@ -4194,7 +4834,7 @@ const menuContentData = {
     'acerca': {
         title: 'Acerca de Don Rutero',
         icon: 'assets/icons/ui_ubicacion.svg',
-        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy (Beta v1.0)?\n• Catálogo activo de 38 rutas y más de 470 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
+        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy (Beta v1.0)?\n• Catálogo activo de 38 rutas y más de 545 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
     },
     'terminos': {
         title: 'Términos de Uso',
@@ -4240,18 +4880,26 @@ function showMenuModal(type) {
     const data = menuContentData[type];
     if (!data) return;
 
+    window._activeInfoModalType = type;
+
     const rCount = window._totalCatalogRoutes || (Array.isArray(allRoutes) && allRoutes.length > 0 ? allRoutes.length : 38);
-    const sCount = window._totalCatalogStops || 472;
-    const resolvedBody = String(data.body || '')
-        .replace(/27 rutas/g, `${rCount} rutas`)
-        .replace(/más de 420 paradas/g, `${sCount} paradas`);
+    const sCount = window._totalCatalogStops || 545;
+    const localized = (window.DonRuteroI18n && typeof window.DonRuteroI18n.getLocalizedMenuModal === 'function')
+        ? window.DonRuteroI18n.getLocalizedMenuModal(type, rCount, sCount)
+        : null;
+    const resolvedTitle = localized ? localized.title : data.title;
+    const resolvedBody = localized
+        ? localized.body
+        : String(data.body || '')
+            .replace(/(?:27|38) rutas/g, `${rCount} rutas`)
+            .replace(/(?:más de )?(?:420|470|545) paradas/g, `${sCount} paradas`);
     
     const modal = document.getElementById('info-modal');
     const titleEl = document.getElementById('info-modal-title');
     const bodyEl = document.getElementById('info-modal-body');
     const iconEl = document.querySelector('#info-modal-icon img');
     
-    if (titleEl) titleEl.textContent = data.title;
+    if (titleEl) titleEl.textContent = resolvedTitle;
     if (bodyEl) {
         bodyEl.textContent = resolvedBody;
         bodyEl.scrollTop = 0;
@@ -4347,12 +4995,12 @@ function openQrModal(config) {
 function openQrModalForRoute(routeId) {
     const route = allRoutes.find((r) => Number(r.id) === Number(routeId));
     if (!route) return;
-    const freqText = route.frequencyMinutes ? `Cada ${route.frequencyMinutes} min` : 'Frecuencia regular';
+    const freqText = route.frequencyMinutes ? tUi('detail_every_min', { m: route.frequencyMinutes }) : (window.DonRuteroI18n?.isEn() ? 'Regular frequency' : 'Frecuencia regular');
     const normalStr = `$${getRouteNormalPrice(route).toFixed(2)}`;
     const studentStr = `$${getRouteStudentPrice(route).toFixed(2)}`;
-    const meta = `Tarifa ${normalStr} · Est. ${studentStr} · ${freqText}`;
+    const meta = `${tUi('fare_normal')} ${normalStr} · ${tUi('fare_student_short')} ${studentStr} · ${freqText}`;
     openQrModal({
-        kindLabel: 'RUTA DE CAMIÓN',
+        kindLabel: tUi('qr_kind_route'),
         title: route.name.trim(),
         meta,
         color: route.color || '#E63E21',
@@ -4379,7 +5027,7 @@ function openQrModalForStop(stopId) {
         return;
     }
     openQrModal({
-        kindLabel: 'PARADERO MAZATLÁN',
+        kindLabel: tUi('qr_kind_stop'),
         title: stop.name,
         meta: stop.address || `${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}`,
         color: '#E63E21',
@@ -5214,14 +5862,23 @@ function openDonationModal({ fromMenu = false } = {}) {
     const extLabelEl = document.getElementById('donate-external-label');
     const hintEl = document.getElementById('donate-config-hint');
 
-    if (bankEl) bankEl.textContent = DONATION_CONFIG.bankName;
+    const isEnMode = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+    if (bankEl) {
+        bankEl.textContent = (isEnMode && DONATION_CONFIG.bankName === 'NU (ambas opciones)')
+            ? 'NU (CLABE / Debit)'
+            : DONATION_CONFIG.bankName;
+    }
     if (benEl) benEl.textContent = DONATION_CONFIG.beneficiary;
     if (clabeEl) clabeEl.textContent = DONATION_CONFIG.clabe;
     if (cardRow) {
         cardRow.style.display = DONATION_CONFIG.cardNumber ? 'flex' : 'none';
     }
     if (cardEl) cardEl.textContent = DONATION_CONFIG.cardNumber || '';
-    if (extLabelEl) extLabelEl.textContent = DONATION_CONFIG.externalLabel;
+    if (extLabelEl) {
+        extLabelEl.textContent = (isEnMode && DONATION_CONFIG.externalLabel === 'Donar en línea (Mercado Pago)')
+            ? 'Donate online (Mercado Pago)'
+            : DONATION_CONFIG.externalLabel;
+    }
 
     const hasRealClabe = !isPlaceholderDigits(DONATION_CONFIG.clabe);
     const hasRealUrl = typeof DONATION_CONFIG.externalUrl === 'string' && DONATION_CONFIG.externalUrl.startsWith('https://');
@@ -5339,10 +5996,10 @@ async function loadTrafficSummary({ force = false } = {}) {
 
 function getTrafficSourceHumanLabel(data) {
     if (!data) return '';
-    if (data.source === 'tomtom_y_gps') return 'TomTom + GPS en vivo Don Rutero';
-    if (data.source === 'tomtom') return 'TomTom Traffic en vivo';
-    if (data.source === 'gps_comunitario') return 'GPS en vivo Don Rutero + horario';
-    return 'Estimación por horario de Mazatlán';
+    if (data.source === 'tomtom_y_gps') return tUi('traffic_src_tomtom_gps');
+    if (data.source === 'tomtom') return tUi('traffic_src_tomtom');
+    if (data.source === 'gps_comunitario') return tUi('traffic_src_gps');
+    return tUi('traffic_src_est');
 }
 
 function updateTrafficUiControls() {
@@ -5470,11 +6127,17 @@ function formatTripTrafficSummaryHtml() {
     const dotColor = data.overallLevel === 'lento' ? '#EF4444'
         : data.overallLevel === 'moderado' ? '#F59E0B' : '#10B981';
     const srcText = getTrafficSourceHumanLabel(data);
+    let periodLabel = data.periodLabel || tUi('traffic_live_fallback');
+    if (window.DonRuteroI18n && window.DonRuteroI18n.isEn()) {
+        if (data.overallLevel === 'lento') periodLabel = tUi('traffic_pill_slow');
+        else if (data.overallLevel === 'moderado') periodLabel = `${tUi('traffic_pill_mod')} (${tUi('traffic_flow_title')})`;
+        else periodLabel = `${tUi('traffic_pill_fluid')} (${tUi('traffic_flow_title')})`;
+    }
     return `
         <div class="trip-traffic-summary">
             <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--text-primary);">
                 <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};display:inline-block;"></span>
-                ${escapeUserHtml(data.periodLabel || 'Tráfico actual')}
+                ${escapeUserHtml(periodLabel)}
             </span>
             <span style="font-size:0.7rem;color:var(--text-muted);">${escapeUserHtml(srcText)}</span>
         </div>
@@ -5485,13 +6148,13 @@ function formatOptionTrafficBadgeHtml(trafficInfo) {
     if (!trafficInfo) return '';
     if (trafficInfo.level === 'lento') {
         const extra = trafficInfo.delayMin > 0 ? ` (+${trafficInfo.delayMin} min)` : '';
-        return `<span class="trip-traffic-pill lento">Tráfico lento${extra}</span>`;
+        return `<span class="trip-traffic-pill lento">${escapeUserHtml(tUi('traffic_pill_slow'))}${extra}</span>`;
     }
     if (trafficInfo.level === 'moderado') {
         const extra = trafficInfo.delayMin > 0 ? ` (+${trafficInfo.delayMin} min)` : '';
-        return `<span class="trip-traffic-pill moderado">Moderado${extra}</span>`;
+        return `<span class="trip-traffic-pill moderado">${escapeUserHtml(tUi('traffic_pill_mod'))}${extra}</span>`;
     }
-    return TrafficState.enabled ? `<span class="trip-traffic-pill fluido">Fluido</span>` : '';
+    return TrafficState.enabled ? `<span class="trip-traffic-pill fluido">${escapeUserHtml(tUi('traffic_pill_fluid'))}</span>` : '';
 }
 
 function initTrafficModule() {
@@ -5736,7 +6399,7 @@ function updateNotificationsBadgeAndFeed() {
 
     if (liveList) {
         if (PulseState.activeNotices.length === 0) {
-            liveList.innerHTML = '<div class="pulse-empty-hint">Sin bloqueos ni avisos urgentes activos en este momento.</div>';
+            liveList.innerHTML = `<div class="pulse-empty-hint">${escapeUserHtml(tUi('pulse_empty_notices'))}</div>`;
         } else {
             liveList.innerHTML = PulseState.activeNotices.map((n) => {
                 const isAuto = n.origin === 'auto_comunidad';
@@ -5986,16 +6649,19 @@ function updateDetailPulseActions(route, routeStops, coords = []) {
         const s = PulseState.sightings[String(route.id)];
         if (statusEl) {
             if (s) {
-                const minsText = Number(s.minutesAgo) <= 0 ? 'menos de 1 min' : `${Number(s.minutesAgo)} min`;
-                const stopPart = s.stopName ? ` cerca de ${s.stopName}` : '';
+                const isEnMode = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+                const minsText = Number(s.minutesAgo) <= 0
+                    ? (isEnMode ? 'under 1 min' : 'menos de 1 min')
+                    : `${Number(s.minutesAgo)} min`;
+                const stopPart = s.stopName ? (isEnMode ? ` near ${s.stopName}` : ` cerca de ${s.stopName}`) : '';
                 const relHint = computeSightingRelativeHint(s, route, coords);
                 const relPart = relHint ? ` · ${relHint}` : '';
                 const locateBtn = (typeof s.latitude === 'number' && typeof s.longitude === 'number')
-                    ? `<button type="button" class="pulse-locate-link" onclick="focusBusSightingOnMap(${Number(route.id)})">Ver punto</button>`
+                    ? `<button type="button" class="pulse-locate-link" onclick="focusBusSightingOnMap(${Number(route.id)})">${escapeUserHtml(tUi('sighting_locate'))}</button>`
                     : '';
-                statusEl.innerHTML = `<span class="pulse-live-dot-inline"></span> Visto hace ${escapeUserHtml(minsText)}${escapeUserHtml(stopPart)}${escapeUserHtml(relPart)}${locateBtn}`;
+                statusEl.innerHTML = `<span class="pulse-live-dot-inline"></span> ${escapeUserHtml(tUi('sighting_seen_ago', { t: minsText }))}${escapeUserHtml(stopPart)}${escapeUserHtml(relPart)}${locateBtn}`;
             } else {
-                statusEl.textContent = '¿Acabas de ver este camión? Avísale a otros pasajeros';
+                statusEl.textContent = tUi('sighting_empty');
             }
         }
     };
@@ -6076,7 +6742,7 @@ function initCommunityPulse() {
         toggleFormBtn.addEventListener('click', () => {
             const visible = incForm.style.display === 'flex';
             incForm.style.display = visible ? 'none' : 'flex';
-            toggleFormBtn.textContent = visible ? '+ Reportar ahora' : 'Cerrar';
+            toggleFormBtn.textContent = visible ? tUi('notices_report_now') : tUi('close_word');
         });
     }
     if (typeSel && customTypeIn) {
@@ -6162,41 +6828,56 @@ function initCommunityPulse() {
 const CURATED_TOURIST_GUIDES = [
     {
         title: 'Centro Histórico → Zona Dorada',
+        titleEn: 'Historic Center → Golden Zone',
         badge: 'Ahorras ~$120 vs app/taxi',
+        badgeEn: 'Save ~$6 USD vs taxi',
         fare: '$13 MXN',
         tip: 'Sube por Av. Ejército Mexicano o Malecón (Sábalo Centro / Cerritos). Bájate frente a Plaza Laguna o Las Flores.',
+        tipEn: 'Board along Av. del Mar (Malecón) on "Sábalo Centro" or "Cerritos". Get off across from Plaza Laguna / Las Flores.',
         from: { lat: 23.2041, lng: -106.4218, name: 'Centro / Mercado Pino Suárez' },
         to: { lat: 23.2555, lng: -106.4581, name: 'Zona Dorada' }
     },
     {
         title: 'Terminal de Cruceros → Malecón / Acuario',
+        titleEn: 'Cruise Port → Malecón / Aquarium',
         badge: 'Ahorras ~$140 vs taxi puerto',
+        badgeEn: 'Save ~$7 USD vs port taxi',
         fare: '$13 MXN',
         tip: 'Camina hacia Av. Gabriel Leyva / Miguel Alemán afuera del puerto y toma ruta al Norte hacia Av. Del Mar.',
+        tipEn: 'Walk 2 blocks out to Av. Gabriel Leyva / Miguel Alemán and take any northbound bus to Av. del Mar.',
         from: { lat: 23.1920, lng: -106.4160, name: 'Terminal de Cruceros' },
         to: { lat: 23.2279, lng: -106.4275, name: 'Gran Acuario Mazatlán' }
     },
     {
         title: 'Zona Dorada → El Faro Mazatlán',
+        titleEn: 'Golden Zone → El Faro Lighthouse',
         badge: 'Ahorras ~$130 vs taxi',
+        badgeEn: 'Save ~$6.50 USD vs taxi',
         fare: '$13 MXN',
         tip: 'Toma Sábalo Centro hacia el Sur por toda la bahía; bájate en la glorieta de Olas Altas / Escollera y camina 6 min.',
+        tipEn: 'Board "Sábalo Centro" southbound along the bay; get off at the Olas Altas / breakwater roundabout and walk 6 min.',
         from: { lat: 23.2555, lng: -106.4581, name: 'Zona Dorada' },
         to: { lat: 23.1825, lng: -106.4282, name: 'El Faro Mazatlán' }
     },
     {
         title: 'Central Camionera → Zona Dorada',
+        titleEn: 'Main Bus Terminal → Golden Zone',
         badge: 'Ahorras ~$110 vs taxi central',
+        badgeEn: 'Save ~$5.50 USD vs taxi',
         fare: '$13 MXN',
         tip: 'Sal a Av. Ejército Mexicano (a 2 cuadras); casi todas las rutas al Norte cruzan Rafael Buelna y Zona Dorada.',
+        tipEn: 'Walk 2 blocks out to Av. Ejército Mexicano; most northbound buses cross Rafael Buelna & Golden Zone.',
         from: { lat: 23.2194, lng: -106.4158, name: 'Central Camionera' },
         to: { lat: 23.2555, lng: -106.4581, name: 'Zona Dorada' }
     },
     {
         title: 'Centro → Playas de Cerritos',
+        titleEn: 'Downtown → Cerritos Beaches',
         badge: 'Ahorras ~$170 vs app/taxi',
+        badgeEn: 'Save ~$8.50 USD vs taxi',
         fare: '$13 MXN',
         tip: 'Busca camiones con letrero "Sábalo Cerritos" o "Cerritos Juárez"; te llevan directo hasta la zona norte de hoteles.',
+        tipEn: 'Look for buses marked "Sábalo Cerritos" or "Cerritos Juárez"—they run straight up to the north resort zone.',
         from: { lat: 23.2041, lng: -106.4218, name: 'Centro Mazatlán' },
         to: { lat: 23.2980, lng: -106.4840, name: 'Playa Cerritos' }
     }
@@ -6205,23 +6886,27 @@ const CURATED_TOURIST_GUIDES = [
 function renderTouristGuidesList() {
     const list = document.getElementById('route-list');
     if (!list) return;
+    const isEnMode = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
     list.innerHTML = `
         <div class="guides-intro-banner">
-            <strong>Modo Turista en Camión</strong>
-            <span>Guías rápidas para moverte por Mazatlán pagando $13 MXN sin pagar de más en traslados cortos.</span>
+            <strong>${escapeUserHtml(tUi('guides_intro_title'))}</strong>
+            <span>${escapeUserHtml(tUi('guides_intro_sub'))}</span>
         </div>
     `;
     CURATED_TOURIST_GUIDES.forEach((g, idx) => {
         const card = document.createElement('div');
         card.className = 'guide-card';
+        const title = isEnMode && g.titleEn ? g.titleEn : g.title;
+        const badge = isEnMode && g.badgeEn ? g.badgeEn : g.badge;
+        const tip = isEnMode && g.tipEn ? g.tipEn : g.tip;
         card.innerHTML = `
             <div class="guide-card-top">
                 <span class="guide-fare-pill">${escapeUserHtml(g.fare)}</span>
-                <span class="guide-save-pill">${escapeUserHtml(g.badge)}</span>
+                <span class="guide-save-pill">${escapeUserHtml(badge)}</span>
             </div>
-            <h4 class="guide-title">${escapeUserHtml(g.title)}</h4>
-            <p class="guide-tip">${escapeUserHtml(g.tip)}</p>
-            <button type="button" class="btn-guide-launch" onclick="launchCuratedGuide(${idx})">Ver qué camión tomar en el mapa</button>
+            <h4 class="guide-title">${escapeUserHtml(title)}</h4>
+            <p class="guide-tip">${escapeUserHtml(tip)}</p>
+            <button type="button" class="btn-guide-launch" onclick="launchCuratedGuide(${idx})">${escapeUserHtml(tUi('guides_launch_btn'))}</button>
         `;
         list.appendChild(card);
     });
@@ -6279,20 +6964,21 @@ function renderPlannerShortcuts() {
     if (!row) return;
     const saved = getSavedShortcuts();
     row.innerHTML = SHORTCUT_DEFS.map((s) => {
+        const localizedLabel = tUi(`shortcut_${s.key}`, null, s.label);
         const item = saved[s.key];
         if (item && item.lat && item.lng) {
             return `
                 <div class="shortcut-chip-wrap">
-                    <button type="button" class="shortcut-chip is-saved" onclick="usePlannerShortcut('${s.key}')" title="Ir a ${escapeUserHtml(item.name)}">
-                        ${s.svg} ${escapeUserHtml(s.label)}
+                    <button type="button" class="shortcut-chip is-saved" onclick="usePlannerShortcut('${s.key}')" title="${escapeUserHtml(tUi('shortcut_goto', { name: item.name }))}">
+                        ${s.svg} ${escapeUserHtml(localizedLabel)}
                     </button>
-                    <button type="button" class="shortcut-clear-btn" onclick="clearPlannerShortcut('${s.key}')" title="Borrar atajo ${escapeUserHtml(s.label)}">&times;</button>
+                    <button type="button" class="shortcut-clear-btn" onclick="clearPlannerShortcut('${s.key}')" title="${escapeUserHtml(localizedLabel)}">&times;</button>
                 </div>
             `;
         }
         return `
-            <button type="button" class="shortcut-chip" onclick="saveCurrentAsShortcut('${s.key}')" title="Elige un destino abajo y tócalo para guardarlo como ${escapeUserHtml(s.label)}">
-                ${s.svg} + ${escapeUserHtml(s.label)}
+            <button type="button" class="shortcut-chip" onclick="saveCurrentAsShortcut('${s.key}')" title="${escapeUserHtml(tUi('shortcut_save_hint', { label: localizedLabel }))}">
+                ${s.svg} + ${escapeUserHtml(localizedLabel)}
             </button>
         `;
     }).join('');
@@ -6752,15 +7438,15 @@ function getMazatlanServiceScheduleNotice() {
     if (mins < 330 || mins >= 1350) {
         return {
             level: 'closed',
-            title: 'Horario habitual finalizado (5:30 AM – 10:30 PM)',
-            text: 'A esta hora es muy probable que la mayoría de los camiones ya no esté circulando en Mazatlán.'
+            title: tUi('night_closed_title', null, 'Horario habitual finalizado (5:30 AM – 10:30 PM)'),
+            text: tUi('night_closed_text', null, 'A esta hora es muy probable que la mayoría de los camiones ya no esté circulando en Mazatlán.')
         };
     }
     if (mins >= 1290) {
         return {
             level: 'closing',
-            title: 'Últimas vueltas del día',
-            text: 'El servicio urbano suele concluir entre 9:30 PM y 10:30 PM; confirma antes de esperar mucho tiempo.'
+            title: tUi('night_closing_title', null, 'Últimas vueltas del día'),
+            text: tUi('night_closing_text', null, 'El servicio urbano suele concluir entre 9:30 PM y 10:30 PM; confirma antes de esperar mucho tiempo.')
         };
     }
     return null;

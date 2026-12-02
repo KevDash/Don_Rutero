@@ -188,8 +188,10 @@ const Api = {
     // -----------------------------------------------------
     // CONSULTA DE RUTAS Y PARADAS (PÚBLICAS)
     // -----------------------------------------------------
-    getBootstrap: async () => {
-        const response = await fetch(`${API_BASE_URL}/routes/bootstrap`);
+    getBootstrap: async (options = {}) => {
+        const fresh = Boolean(options && options.fresh);
+        const url = `${API_BASE_URL}/routes/bootstrap${fresh ? '?fresh=1' : ''}`;
+        const response = await fetch(url, fresh ? { cache: 'no-store' } : undefined);
         if (!response.ok) throw new Error('Error al cargar catálogo inicial');
         return await response.json();
     },

@@ -13,6 +13,7 @@ let allStopsMarkers = [];  // Almacena los marcadores de todas las paradas físi
 let allStopsClusterGroup = null; // Grupo de clustering para evitar amontonamiento de paradas
 let activeArrows = [];     // Almacena las flechas de dirección del recorrido
 let allPhysicalStopsList = []; // Catálogo global de paradas físicas para búsqueda y autocompletado
+let searchRadiusCircle = null; // Círculo visual de radio cercano al buscar zona o parada
 
 function escapeMapHtml(str) {
     return String(str || '').replace(/[&<>"']/g, (ch) => ({
@@ -77,10 +78,36 @@ function setPhysicalStopsVisible(visible) {
 }
 
 // Limpia el mapa de trazados y paradas seleccionadas
+function clearSearchRadiusCircle() {
+    if (searchRadiusCircle && mapInstance) {
+        mapInstance.removeLayer(searchRadiusCircle);
+    }
+    searchRadiusCircle = null;
+}
+
+function drawSearchRadiusCircle(lat, lng, radiusMeters = 800, options = {}) {
+    if (!mapInstance || typeof L === 'undefined' || lat == null || lng == null) return null;
+    clearSearchRadiusCircle();
+    const safeRadius = Math.max(150, Math.min(3000, Number(radiusMeters) || 800));
+    searchRadiusCircle = L.circle([lat, lng], {
+        radius: safeRadius,
+        color: options.color || '#1D3557',
+        weight: 1.8,
+        opacity: 0.68,
+        dashArray: '6, 6',
+        fillColor: options.fillColor || '#3B82F6',
+        fillOpacity: 0.08,
+        interactive: false
+    }).addTo(mapInstance);
+    return searchRadiusCircle;
+}
+
 function clearMapDrawings() {
     if (mapInstance) {
         mapInstance.off('zoomend', updateRouteStopsVisibility);
     }
+
+    clearSearchRadiusCircle();
 
     activePolylines.forEach(p => mapInstance.removeLayer(p));
     activePolylines = [];
@@ -267,6 +294,68 @@ function drawRouteLine(coordinates, color = '#6366f1', options = {}) {
         mapInstance.fitBounds(polyline.getBounds(), getResponsiveFitBoundsOptions(50));
     }
     return polyline;
+}
+
+function drawComparedRoutesOverlay(comparedItems = [], intersections = []) {
+    if (!mapInstance || typeof L === 'undefined') return;
+    clearMapDrawings();
+    if (!Array.isArray(comparedItems) || comparedItems.length === 0) return;
+
+    if (typeof setPhysicalStopsVisible === 'function') {
+        setPhysicalStopsVisible(false);
+    }
+
+    const lineWeights = [5.2, 4.4, 3.8];
+    const combinedBounds = L.latLngBounds([]);
+
+    comparedItems.forEach((route, idx) => {
+        const coords = Array.isArray(route.coordinatesList) ? route.coordinatesList : [];
+        if (coords.length < 2) return;
+
+        const color = safeMapColor(route.color, '#E63E21');
+        const mainWeight = lineWeights[idx] || 4;
+        // Halo blanco sutil para mantener legibilidad cuando dos líneas comparten avenida
+        drawRouteLine(coords, '#FFFFFF', {
+            weight: mainWeight + 2.6,
+            opacity: 0.72,
+            showArrows: false,
+            fitBounds: false
+        });
+        const poly = drawRouteLine(coords, color, {
+            weight: mainWeight,
+            opacity: 0.94,
+            showArrows: true,
+            fitBounds: false
+        });
+        if (poly && poly.getBounds) {
+            combinedBounds.extend(poly.getBounds());
+        }
+    });
+
+    (intersections || []).forEach((pt) => {
+        const icon = L.divIcon({
+            className: 'compare-intersection-marker',
+            html: `<div style="width:22px;height:22px;border-radius:50%;transform:translate(-50%,-50%);background:#FFFFFF;border:2.5px solid #1D3557;color:#1D3557;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(15,23,42,0.28);cursor:pointer;">
+                     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:block;">
+                       <path d="M16 3l4 4-4 4"></path>
+                       <path d="M20 7H4"></path>
+                       <path d="M8 21l-4-4 4-4"></path>
+                       <path d="M4 17h16"></path>
+                     </svg>
+                   </div>`,
+            iconSize: null
+        });
+        const tooltipLabel = pt.label ? `⇄ ${escapeMapHtml(pt.label)}` : '⇄ Cruce';
+        const marker = L.marker([pt.lat, pt.lng], { icon, zIndexOffset: 980 })
+            .addTo(mapInstance)
+            .bindTooltip(tooltipLabel, { direction: 'top', offset: [0, -10], className: 'rutero-map-label' })
+            .bindPopup(`<div style="font-family:inherit;font-size:0.8rem;"><b>Punto de cruce · ${escapeMapHtml(pt.label || 'Cruce')}</b><br>${escapeMapHtml(pt.detail || '')}</div>`);
+        activeMarkers.push(marker);
+    });
+
+    if (combinedBounds.isValid()) {
+        mapInstance.fitBounds(combinedBounds, getResponsiveFitBoundsOptions(55));
+    }
 }
 
 const STOP_GLYPH_PATHS = {
@@ -508,18 +597,30 @@ function drawRouteStops(stops, color = '#6366f1', options = {}) {
         const marker = L.marker([stop.latitude, stop.longitude], {
             icon: compactIcon,
             zIndexOffset: isEndpoint ? 400 : 100
-        }).bindPopup(`
+        }).bindPopup(() => {
+            const i18n = window.DonRuteroI18n;
+            const localizedCat = (i18n && typeof i18n.translateStopCategory === 'function')
+                ? i18n.translateStopCategory(config.category)
+                : config.category;
+            const qrLabel = (i18n && typeof i18n.t === 'function')
+                ? i18n.t('stop_qr_btn')
+                : 'Ver QR de paradero';
+            const localizedPrefix = rs.stopOrder != null && Number.isFinite(Number(rs.stopOrder))
+                ? (i18n && i18n.isEn && i18n.isEn() ? `Stop #${Number(rs.stopOrder)} — ` : orderPrefix)
+                : '';
+            return `
             <div style="font-family: 'Inter', sans-serif; padding: 2px; min-width: 170px;">
                 <div style="display:flex; align-items:center; flex-wrap:wrap; margin-bottom:4px;">
-                    <span style="font-size: 0.7rem; background: rgba(0,0,0,0.06); color: ${safeMapColor(config.bgColor)}; padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase;">${escapeMapHtml(config.category)}</span>
+                    <span style="font-size: 0.7rem; background: rgba(0,0,0,0.06); color: ${safeMapColor(config.bgColor)}; padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase;">${escapeMapHtml(localizedCat)}</span>
                     ${endpointNote}
                 </div>
-                <h4 style="margin: 0 0 4px 0; color: #1f2937; font-weight: 700; font-size: 0.95rem;">${orderPrefix}${escapeMapHtml(stop.name)}</h4>
+                <h4 style="margin: 0 0 4px 0; color: #1f2937; font-weight: 700; font-size: 0.95rem;">${localizedPrefix}${escapeMapHtml(stop.name)}</h4>
                 <p style="margin: 0 0 4px 0; color: #475569; font-size: 0.78rem;">${escapeMapHtml(stop.address || 'Mazatlán, Sinaloa')}</p>
                 <p style="margin: 0; color: #64748b; font-size: 0.75rem;">GPS: ${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}</p>
-                ${typeof openQrModalForStop === 'function' ? `<button type="button" onclick="openQrModalForStop(${Number(stop.id)})" class="popup-qr-btn">Ver QR de paradero</button>` : ''}
+                ${typeof openQrModalForStop === 'function' ? `<button type="button" onclick="openQrModalForStop(${Number(stop.id)})" class="popup-qr-btn">${escapeMapHtml(qrLabel)}</button>` : ''}
             </div>
-        `);
+        `;
+        });
 
         activeRouteStopEntries.push({
             stopId: stop.id,
@@ -616,15 +717,24 @@ async function loadAllPhysicalStopsOnMap(prefetchedStops = null) {
             const marker = L.marker([stop.latitude, stop.longitude], {
                 icon: cachedIcon,
                 alt: stop.name
-            }).bindPopup(() => `
+            }).bindPopup(() => {
+                const i18n = window.DonRuteroI18n;
+                const localizedCat = (i18n && typeof i18n.translateStopCategory === 'function')
+                    ? i18n.translateStopCategory(config.category)
+                    : config.category;
+                const qrLabel = (i18n && typeof i18n.t === 'function')
+                    ? i18n.t('stop_qr_btn')
+                    : 'Ver QR de paradero';
+                return `
                 <div style="font-family: 'Inter', sans-serif; padding: 2px; min-width: 180px;">
-                    <span style="font-size: 0.68rem; background: ${safeMapColor(config.bgColor)}15; color: ${safeMapColor(config.bgColor)}; padding: 2px 7px; border-radius: 9999px; font-weight: 700; text-transform: uppercase; display: inline-block; margin-bottom: 5px;">${escapeMapHtml(config.category)}</span>
+                    <span style="font-size: 0.68rem; background: ${safeMapColor(config.bgColor)}15; color: ${safeMapColor(config.bgColor)}; padding: 2px 7px; border-radius: 9999px; font-weight: 700; text-transform: uppercase; display: inline-block; margin-bottom: 5px;">${escapeMapHtml(localizedCat)}</span>
                     <h4 style="margin: 0 0 4px 0; color: #0f172a; font-size: 0.9rem; font-weight: 700; line-height: 1.3;">${escapeMapHtml(stop.name)}</h4>
                     <p style="margin: 0 0 4px 0; color: #475569; font-size: 0.78rem;">${escapeMapHtml(stop.address || 'Mazatlán, Sinaloa')}</p>
                     <p style="margin: 0; color: #64748b; font-size: 0.72rem;">${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}</p>
-                    <button type="button" onclick="openQrModalForStop(${Number(stop.id)})" class="popup-qr-btn">Ver QR de paradero</button>
+                    <button type="button" onclick="openQrModalForStop(${Number(stop.id)})" class="popup-qr-btn">${escapeMapHtml(qrLabel)}</button>
                 </div>
-            `);
+            `;
+            });
 
             allStopsMarkers.push(marker);
             markersToAdd.push(marker);

@@ -1,13 +1,15 @@
 // Service Worker PWA (caché resiliente) + notificaciones persistentes de "Voy a bordo"
 
-const SHELL_CACHE = 'donrutero-shell-v1.1.1';
-const DATA_CACHE = 'donrutero-data-v1.1.0';
+const SHELL_CACHE = 'donrutero-shell-v1.2.3';
+const DATA_CACHE = 'donrutero-data-v1.2.1';
 
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/css/styles.css',
+  '/js/i18n.js',
+  '/js/routing-worker.js',
   '/js/api.js',
   '/js/auth.js',
   '/js/map.js',
@@ -41,17 +43,70 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function networkFirstWithCache(request, cacheName) {
+async function isValidBootstrapResponse(response) {
+  if (!response || !response.ok) return false;
+  try {
+    const json = await response.clone().json();
+    return Boolean(json && Array.isArray(json.routes) && json.routes.length > 0);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function networkFirstWithCache(request, cacheName, cacheKey) {
   const cache = await caches.open(cacheName);
+  const resolvedKey = cacheKey || request;
   try {
     const networkResponse = await fetch(request);
     if (networkResponse && networkResponse.ok) {
-      cache.put(request, networkResponse.clone()).catch(() => {});
+      if (cacheName !== DATA_CACHE || await isValidBootstrapResponse(networkResponse)) {
+        cache.put(resolvedKey, networkResponse.clone()).catch(() => {});
+      }
     }
     return networkResponse;
   } catch (err) {
-    const cached = await cache.match(request);
+    const cached = await cache.match(resolvedKey) || (resolvedKey !== request ? await cache.match(request) : null);
     if (cached) return cached;
+    if (request.mode === 'navigate') {
+      const indexCached = await cache.match('/index.html');
+      if (indexCached) return indexCached;
+    }
+    throw err;
+  }
+}
+
+async function staleWhileRevalidateWithCache(request, cacheName, event, cacheKey) {
+  const cache = await caches.open(cacheName);
+  const resolvedKey = cacheKey || request;
+  let cached = await cache.match(resolvedKey);
+  if (!cached && request.mode === 'navigate') {
+    cached = await cache.match('/index.html');
+  }
+  if (cached && cacheName === DATA_CACHE && !(await isValidBootstrapResponse(cached))) {
+    cached = null;
+  }
+
+  const networkPromise = fetch(request).then(async (networkResponse) => {
+    if (networkResponse && networkResponse.ok) {
+      if (cacheName !== DATA_CACHE || await isValidBootstrapResponse(networkResponse)) {
+        cache.put(resolvedKey, networkResponse.clone()).catch(() => {});
+      }
+    }
+    return networkResponse;
+  });
+
+  if (cached) {
+    if (event && typeof event.waitUntil === 'function') {
+      event.waitUntil(networkPromise.catch(() => {}));
+    } else {
+      networkPromise.catch(() => {});
+    }
+    return cached;
+  }
+
+  try {
+    return await networkPromise;
+  } catch (err) {
     if (request.mode === 'navigate') {
       const indexCached = await cache.match('/index.html');
       if (indexCached) return indexCached;
@@ -72,9 +127,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Catálogo público bootstrap: red primero, respaldo offline en caché si pierde señal en el camión
+  // Catálogo público bootstrap: pintura instantánea en caché y actualización silenciosa en segundo plano
   if (url.pathname === '/api/routes/bootstrap') {
-    event.respondWith(networkFirstWithCache(req, DATA_CACHE));
+    const canonicalUrl = url.origin + url.pathname;
+    if (url.searchParams.has('fresh')) {
+      event.respondWith(networkFirstWithCache(req, DATA_CACHE, canonicalUrl));
+    } else {
+      event.respondWith(staleWhileRevalidateWithCache(req, DATA_CACHE, event, canonicalUrl));
+    }
     return;
   }
 
@@ -83,8 +143,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Shell estático de la app (HTML, CSS, JS, íconos y manifest)
-  event.respondWith(networkFirstWithCache(req, SHELL_CACHE));
+  // Shell estático de la app: apertura inmediata con actualización silenciosa en segundo plano
+  event.respondWith(staleWhileRevalidateWithCache(req, SHELL_CACHE, event));
 });
 
 self.addEventListener('notificationclick', (event) => {

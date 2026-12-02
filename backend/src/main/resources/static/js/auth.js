@@ -140,8 +140,9 @@ const Auth = {
             } else {
                 if (adminBtn) adminBtn.style.display = 'none';
             }
-            if (menuTitle) menuTitle.textContent = `Hola, ${Auth.user.username}`;
-            if (menuSub) menuSub.textContent = 'Haz clic para cerrar sesión';
+            const tFn = window.DonRuteroI18n ? window.DonRuteroI18n.t : null;
+            if (menuTitle) menuTitle.textContent = tFn ? tFn('menu_auth_hi', { name: Auth.user.username }) : `Hola, ${Auth.user.username}`;
+            if (menuSub) menuSub.textContent = tFn ? tFn('menu_auth_signout') : 'Haz clic para cerrar sesión';
         } else {
             // Usuario Anónimo
             if (userBadge) {
@@ -153,8 +154,9 @@ const Auth = {
             if (adminBtn) {
                 adminBtn.style.display = 'none';
             }
-            if (menuTitle) menuTitle.textContent = 'Iniciar sesión';
-            if (menuSub) menuSub.textContent = 'Guarda tus favoritos y comenta';
+            const tFn = window.DonRuteroI18n ? window.DonRuteroI18n.t : null;
+            if (menuTitle) menuTitle.textContent = tFn ? tFn('menu_auth_signin') : 'Iniciar sesión';
+            if (menuSub) menuSub.textContent = tFn ? tFn('menu_auth_sub') : 'Guarda tus favoritos y comenta';
         }
     }
 };

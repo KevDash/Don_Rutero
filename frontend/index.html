@@ -21,9 +21,94 @@
     
     <!-- Estilos de la Aplicación -->
     <link rel="stylesheet" href="css/styles.css">
+    <style>
+        .app-splash {
+            position: fixed;
+            inset: 0;
+            z-index: 99999;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            padding: 24px;
+            background: radial-gradient(circle at 50% 35%, #FFF6F3 0%, #FFFFFF 55%, #F8FAFC 100%);
+            transition: opacity 0.26s ease, visibility 0.26s ease;
+            animation: donRuteroSplashAutoHide 0s linear 6.5s forwards;
+        }
+        .app-splash.is-hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        @keyframes donRuteroSplashAutoHide {
+            to { opacity: 0; visibility: hidden; pointer-events: none; }
+        }
+        .app-splash-badge {
+            width: 72px;
+            height: 72px;
+            border-radius: 22px;
+            background: linear-gradient(135deg, #FF4B2B 0%, #E63E21 100%);
+            box-shadow: 0 14px 30px rgba(230, 62, 33, 0.26);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .app-splash-title {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 1.38rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: #1D3557;
+            margin: 2px 0 0;
+        }
+        .app-splash-sub {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 0.85rem;
+            color: #475569;
+            margin: 0;
+            text-align: center;
+        }
+        .app-splash-bar {
+            width: 148px;
+            height: 4px;
+            border-radius: 999px;
+            background: rgba(29, 53, 87, 0.12);
+            overflow: hidden;
+            margin-top: 4px;
+        }
+        .app-splash-bar > span {
+            display: block;
+            width: 44%;
+            height: 100%;
+            border-radius: inherit;
+            background: linear-gradient(90deg, #E63E21, #FF4B2B);
+            animation: donRuteroSplashSlide 1.1s ease-in-out infinite;
+        }
+        @keyframes donRuteroSplashSlide {
+            0% { transform: translateX(-110%); }
+            100% { transform: translateX(260%); }
+        }
+    </style>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+
+    <div id="app-splash" class="app-splash" role="status" aria-label="Cargando Don Rutero">
+        <div class="app-splash-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="13" rx="3"></rect>
+                <path d="M4 11h16"></path>
+                <path d="M8 17v2"></path>
+                <path d="M16 17v2"></path>
+                <circle cx="8" cy="14" r="1" fill="#FFFFFF"></circle>
+                <circle cx="16" cy="14" r="1" fill="#FFFFFF"></circle>
+            </svg>
+        </div>
+        <div class="app-splash-title">Don Rutero</div>
+        <p class="app-splash-sub" data-i18n="splash_sub">Cargando rutas y paradas de Mazatlán…</p>
+        <div class="app-splash-bar" aria-hidden="true"><span></span></div>
+    </div>
 
     <div class="app-container">
 
@@ -35,7 +120,7 @@
         <!-- ========== NAVBAR SUPERIOR ========== -->
         <nav class="top-navbar">
             <!-- Hamburguesa para abrir menú -->
-            <button id="sidebar-toggle" class="btn-icon" title="Abrir menú">
+            <button id="sidebar-toggle" class="btn-icon" title="Abrir menú" data-i18n-title="nav_menu_title">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                     <line x1="4" y1="7" x2="20" y2="7"></line>
                     <line x1="4" y1="12" x2="20" y2="12"></line>
@@ -56,19 +141,23 @@
 
             <!-- Acciones de usuario -->
             <div class="navbar-actions">
-                <button id="btn-donate-nav" type="button" class="btn-donate-nav" title="Apoyar proyecto (Donaciones)" aria-label="Apoyar el proyecto Don Rutero">
+                <div class="lang-switch-group" role="group" aria-label="Idioma / Language">
+                    <button type="button" class="lang-switch-btn active" data-lang="es" title="Español">ES</button>
+                    <button type="button" class="lang-switch-btn" data-lang="en" title="English">EN</button>
+                </div>
+                <button id="btn-donate-nav" type="button" class="btn-donate-nav" title="Apoyar proyecto (Donaciones)" data-i18n-title="nav_donate_title" aria-label="Apoyar el proyecto Don Rutero">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-                    <span class="donate-nav-label">Apoyar</span>
+                    <span class="donate-nav-label" data-i18n="nav_donate">Apoyar</span>
                 </button>
                 <div id="user-badge" class="user-badge" style="display: none;"></div>
                 <button id="login-btn" class="btn btn-primary btn-login">
-                    <img src="assets/icons/ui_usuario.svg" alt="" class="btn-svg-icon"> Iniciar Sesión
+                    <img src="assets/icons/ui_usuario.svg" alt="" class="btn-svg-icon"><span data-i18n="nav_login">Iniciar Sesión</span>
                 </button>
                 <button id="admin-btn" class="btn btn-secondary btn-admin" style="display:none; align-items: center; gap: 6px;">
                     <img src="assets/icons/ui_escudo.svg" alt="" style="width: 16px; height: 16px;"> Admin
                 </button>
                 <!-- Campana de notificaciones -->
-                <button class="btn-icon" id="btn-notificaciones" title="Notificaciones" style="position:relative;">
+                <button class="btn-icon" id="btn-notificaciones" title="Avisos" data-i18n-title="nav_notifications_title" style="position:relative;">
                     <img src="assets/icons/ui_campana.svg" alt="Notificaciones" style="width:20px; height:20px;">
                     <span id="notif-badge" class="notif-badge" style="display:none;">0</span>
                 </button>
@@ -86,10 +175,10 @@
                 <!-- Mode Switcher (Rutas vs Planear Viaje) -->
                 <div class="sidebar-mode-switcher">
                     <button id="tab-rutas" class="mode-tab-btn active" onclick="switchSidebarMode('rutas')">
-                        <img src="assets/icons/ui_camion.svg" alt="" style="width: 15px; height: 15px; vertical-align: -2px;"> Ver Rutas
+                        <img src="assets/icons/ui_camion.svg" alt="" style="width: 15px; height: 15px; vertical-align: -2px;"> <span data-i18n="tab_rutas">Ver Rutas</span>
                     </button>
                     <button id="tab-planificador" class="mode-tab-btn" onclick="switchSidebarMode('planificador')">
-                        <img src="assets/icons/ui_ubicacion.svg" alt="" style="width: 15px; height: 15px; vertical-align: -2px;"> ¿Cómo Llego?
+                        <img src="assets/icons/ui_ubicacion.svg" alt="" style="width: 15px; height: 15px; vertical-align: -2px;"> <span data-i18n="tab_planificador">¿Cómo Llego?</span>
                     </button>
                 </div>
 
@@ -99,31 +188,48 @@
                     <!-- 1. Buscador arriba (Mejor UX) -->
                     <div class="search-container">
                         <img src="assets/icons/ui_buscar.svg" alt="" class="search-icon-svg">
-                        <input type="text" id="search-input" class="search-input" placeholder="Buscar por nombre, colonia, destino..." autocomplete="off" style="padding-right: 36px;">
+                        <input type="text" id="search-input" class="search-input" placeholder="Buscar por nombre, colonia, destino..." data-i18n-placeholder="search_placeholder" autocomplete="off" style="padding-right: 36px;">
                         <button id="btn-clear-search" type="button" class="input-clear-btn" title="Limpiar búsqueda" style="display: none;">&times;</button>
                         <div id="search-suggestions" class="search-suggestions-dropdown"></div>
                     </div>
 
-                    <!-- 2. Header de sección con selector de tarifa Normal / Estudiante -->
+                    <!-- 2. Header de sección con selector de tarifa y comparador -->
                     <div class="section-header" style="margin-top:2px;">
                         <span class="section-title">
                             <img src="assets/icons/ui_camion.svg" alt="" style="width:16px; height:16px; vertical-align:-2px; margin-right:4px;">
-                            Rutas
+                            <span data-i18n="routes_title">Rutas</span>
                         </span>
-                        <div class="fare-toggle-group" role="group" aria-label="Tipo de tarifa">
-                            <button type="button" class="fare-toggle-btn active" data-fare-mode="normal">Normal</button>
-                            <button type="button" class="fare-toggle-btn" data-fare-mode="student">Estudiante</button>
+                        <div class="section-header-controls">
+                            <button id="btn-toggle-compare-mode" type="button" class="compare-mode-btn" title="Ver 2 o 3 rutas a la vez en el mapa para comparar cruces" data-i18n-title="compare_btn_title">
+                                <span data-i18n="compare_btn">Comparar</span>
+                            </button>
+                            <div class="fare-toggle-group" role="group" aria-label="Tipo de tarifa">
+                                <button type="button" class="fare-toggle-btn active" data-fare-mode="normal" data-i18n="fare_normal">Normal</button>
+                                <button type="button" class="fare-toggle-btn" data-fare-mode="student" data-i18n="fare_student">Estudiante</button>
+                            </div>
                         </div>
+                    </div>
+
+                    <!-- Barra flotante de comparación multi-ruta (visible solo cuando se activa) -->
+                    <div id="compare-routes-bar" class="compare-routes-bar" style="display:none;">
+                        <div class="compare-bar-top">
+                            <span id="compare-bar-title" class="compare-bar-title">Selecciona hasta 3 rutas para comparar cruces</span>
+                            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                <button id="btn-clear-compare" type="button" class="compare-mini-btn" data-i18n="compare_clear">Limpiar</button>
+                                <button id="btn-exit-compare" type="button" class="compare-mini-btn is-exit" data-i18n="compare_exit">Listo</button>
+                            </div>
+                        </div>
+                        <div id="compare-selected-chips" class="compare-selected-chips"></div>
                     </div>
 
                     <!-- 3. Filtros Rápidos (una sola línea con scroll horizontal suave) -->
                     <div class="filter-pills">
-                        <button class="pill active" data-filter="all">Todas</button>
-                        <button class="pill" data-filter="favoritas"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>Favoritas</button>
-                        <button class="pill" data-filter="turistico"><img src="assets/icons/ui_turistico.svg" alt="" class="pill-icon-svg"> Turístico</button>
-                        <button class="pill" data-filter="guias">Guías</button>
-                        <button class="pill" data-filter="centro"><img src="assets/icons/ui_centro.svg" alt="" class="pill-icon-svg"> Centro</button>
-                        <button class="pill" data-filter="frecuente"><img src="assets/icons/ui_frecuente.svg" alt="" class="pill-icon-svg"> Frecuentes</button>
+                        <button class="pill active" data-filter="all" data-i18n="pill_all">Todas</button>
+                        <button class="pill" data-filter="favoritas"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span data-i18n="pill_fav">Favoritas</span></button>
+                        <button class="pill" data-filter="turistico"><img src="assets/icons/ui_turistico.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_tourist">Turístico</span></button>
+                        <button class="pill" data-filter="guias" data-i18n="pill_guides">Guías</button>
+                        <button class="pill" data-filter="centro"><img src="assets/icons/ui_centro.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_downtown">Centro</span></button>
+                        <button class="pill" data-filter="frecuente"><img src="assets/icons/ui_frecuente.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_frequent">Frecuentes</span></button>
                     </div>
 
                     <!-- Lista de Rutas -->
@@ -139,14 +245,14 @@
                     <div class="planner-card">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
                             <h3 class="planner-title" style="margin: 0;">
-                                <img src="assets/icons/ui_buscar.svg" alt="" style="width: 17px; height: 17px;"> Planea tu viaje
+                                <img src="assets/icons/ui_buscar.svg" alt="" style="width: 17px; height: 17px;"> <span data-i18n="planner_title">Planea tu viaje</span>
                             </h3>
                             <div class="fare-toggle-group" role="group" aria-label="Tipo de tarifa">
-                                <button type="button" class="fare-toggle-btn active" data-fare-mode="normal">Normal</button>
-                                <button type="button" class="fare-toggle-btn" data-fare-mode="student">Estudiante</button>
+                                <button type="button" class="fare-toggle-btn active" data-fare-mode="normal" data-i18n="fare_normal">Normal</button>
+                                <button type="button" class="fare-toggle-btn" data-fare-mode="student" data-i18n="fare_student">Estudiante</button>
                             </div>
                         </div>
-                        <p class="planner-subtitle">
+                        <p class="planner-subtitle" data-i18n="planner_subtitle">
                             Indica tu colonia, lugar o código postal de origen y destino para ver qué camión te lleva.
                         </p>
 
@@ -157,12 +263,12 @@
                         <div class="planner-field">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
                                 <label class="planner-label" for="origin-input" style="margin-bottom: 0;">
-                                    <span class="planner-dot origin"></span> Origen
+                                    <span class="planner-dot origin"></span> <span data-i18n="origin_label">Origen</span>
                                 </label>
-                                <button id="btn-pick-origin-map" type="button" style="background: none; border: none; padding: 0; font-size: 0.72rem; font-weight: 600; color: var(--primary); cursor: pointer;">Elegir en mapa</button>
+                                <button id="btn-pick-origin-map" type="button" data-i18n="pick_on_map" style="background: none; border: none; padding: 0; font-size: 0.72rem; font-weight: 600; color: var(--primary); cursor: pointer;">Elegir en mapa</button>
                             </div>
                             <div style="position: relative;">
-                                <input type="text" id="origin-input" class="search-input" placeholder="Col. Juárez, 82180, UAS..." autocomplete="off" style="padding-left: 14px; padding-right: 40px;">
+                                <input type="text" id="origin-input" class="search-input" placeholder="Col. Juárez, 82180, UAS..." data-i18n-placeholder="origin_placeholder" autocomplete="off" style="padding-left: 14px; padding-right: 40px;">
                                 <button id="btn-use-mylocation" type="button" title="Usar mi ubicación actual GPS" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; padding: 5px; display: flex; align-items: center; justify-content: center; border-radius: 6px;">
                                     <img src="assets/icons/ui_ubicacion.svg" alt="Mi ubicación" style="width:16px; height:16px;">
                                 </button>
@@ -172,7 +278,7 @@
 
                         <div style="display: flex; justify-content: flex-end; margin: -4px 0 4px 0;">
                             <button id="btn-swap-trip" type="button" onclick="swapTripOriginDestination()" title="Invertir origen y destino" style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                                <span style="font-size: 0.85rem; line-height: 1;">⇅</span> Invertir
+                                <span style="font-size: 0.85rem; line-height: 1;">⇅</span> <span data-i18n="swap_btn">Invertir</span>
                             </button>
                         </div>
                         
@@ -180,12 +286,12 @@
                         <div class="planner-field" style="margin-bottom: 12px;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
                                 <label class="planner-label" for="destination-input" style="margin-bottom: 0;">
-                                    <span class="planner-dot destination"></span> Destino
+                                    <span class="planner-dot destination"></span> <span data-i18n="dest_label">Destino</span>
                                 </label>
-                                <button id="btn-pick-dest-map" type="button" style="background: none; border: none; padding: 0; font-size: 0.72rem; font-weight: 600; color: var(--primary); cursor: pointer;">Elegir en mapa</button>
+                                <button id="btn-pick-dest-map" type="button" data-i18n="pick_on_map" style="background: none; border: none; padding: 0; font-size: 0.72rem; font-weight: 600; color: var(--primary); cursor: pointer;">Elegir en mapa</button>
                             </div>
                             <div style="position: relative;">
-                                <input type="text" id="destination-input" class="search-input" placeholder="Gran Acuario, Cerritos, 82110..." autocomplete="off" style="padding-left: 14px;">
+                                <input type="text" id="destination-input" class="search-input" placeholder="Gran Acuario, Cerritos, 82110..." data-i18n-placeholder="dest_placeholder" autocomplete="off" style="padding-left: 14px;">
                             </div>
                             <div id="destination-suggestions" class="search-suggestions-dropdown"></div>
                         </div>
@@ -193,20 +299,36 @@
                         <!-- Lugares clave de Mazatlán (selección rápida de destino) -->
                         <div class="tourist-spots-block">
                             <div class="tourist-spots-header">
-                                <span class="tourist-spots-title">Lugares clave de Mazatlán</span>
-                                <span class="tourist-spots-hint">Toca para fijar destino</span>
+                                <span class="tourist-spots-title" data-i18n="tourist_spots_title">Lugares clave de Mazatlán</span>
+                                <span class="tourist-spots-hint" data-i18n="tourist_spots_hint">Toca para fijar destino</span>
                             </div>
                             <div id="tourist-quick-chips" class="tourist-quick-chips" role="list" aria-label="Destinos turísticos clave de Mazatlán"></div>
+                        </div>
+
+                        <!-- Selector de caminata máxima -->
+                        <div class="trip-prefs-row">
+                            <span class="trip-prefs-label" data-i18n="max_walk_label">Caminata máx.</span>
+                            <div class="trip-radius-pills" role="group" aria-label="Distancia máxima caminando">
+                                <button type="button" class="trip-radius-pill" data-walk-radius="300">300 m</button>
+                                <button type="button" class="trip-radius-pill" data-walk-radius="500">500 m</button>
+                                <button type="button" class="trip-radius-pill active" data-walk-radius="1000">1 km</button>
+                            </div>
                         </div>
                         
                         <div style="display: flex; gap: 8px;">
                             <button id="btn-find-trip" type="button" onclick="calculateTripRoute()" class="btn btn-primary" style="flex: 1;">
-                                <img src="assets/icons/ui_buscar.svg" alt="" class="btn-svg-icon"> Buscar rutas
+                                <img src="assets/icons/ui_buscar.svg" alt="" class="btn-svg-icon"> <span data-i18n="find_trip_btn">Buscar rutas</span>
                             </button>
-                            <button id="btn-clear-trip" type="button" onclick="clearTripPlanner()" class="btn btn-secondary" title="Limpiar origen, destino y mapa" style="padding: 0 14px; flex-shrink: 0;">
+                            <button id="btn-clear-trip" type="button" onclick="clearTripPlanner()" class="btn btn-secondary" title="Limpiar origen, destino y mapa" data-i18n="clear_btn" style="padding: 0 14px; flex-shrink: 0;">
                                 Limpiar
                             </button>
                         </div>
+                    </div>
+
+                    <div id="trip-sort-tabs" class="trip-sort-tabs" role="tablist" aria-label="Ordenar opciones de viaje" style="display:none;">
+                        <button type="button" class="trip-sort-tab active" data-sort-mode="recommended" role="tab" aria-selected="true" data-i18n="sort_recommended">Recomendado</button>
+                        <button type="button" class="trip-sort-tab" data-sort-mode="walk" role="tab" aria-selected="false" data-i18n="sort_walk">Menos caminata</button>
+                        <button type="button" class="trip-sort-tab" data-sort-mode="fastest" role="tab" aria-selected="false" data-i18n="sort_fastest">Más rápido</button>
                     </div>
                     
                     <div id="trip-results-container" style="display: flex; flex-direction: column; gap: 12px;"></div>
@@ -235,17 +357,17 @@
                     <div class="detail-pulse-bar">
                         <div id="detail-sighting-status" class="detail-sighting-status">Sin avistamientos recientes</div>
                         <div class="detail-pulse-actions">
-                            <button id="detail-sighting-btn" type="button" class="btn-pulse-sighting" title="Avisar a otros pasajeros que acaba de pasar un camión">
+                            <button id="detail-sighting-btn" type="button" class="btn-pulse-sighting" data-i18n="detail_sighting_btn" title="Avisar a otros pasajeros que acaba de pasar un camión">
                                 ¡Vi pasar uno!
                             </button>
-                            <button id="detail-share-btn" type="button" class="btn-pulse-share" title="Compartir esta ruta">
+                            <button id="detail-share-btn" type="button" class="btn-pulse-share" data-i18n="detail_share_btn" title="Compartir esta ruta">
                                 Compartir
                             </button>
                         </div>
                     </div>
 
                     <div>
-                        <h3 class="section-title" style="margin-bottom:10px;">Recorrido</h3>
+                        <h3 class="section-title" data-i18n="detail_stops_title" style="margin-bottom:10px;">Recorrido</h3>
                         <div id="detail-stops-timeline" class="stops-timeline"></div>
                     </div>
                 </div>
@@ -254,9 +376,9 @@
                 <footer class="sidebar-legal-footer" aria-label="Información legal y derechos de autor">
                     <div class="sidebar-legal-copy">© 2026 Don Rutero · Mazatlán</div>
                     <div class="sidebar-legal-links">
-                        <button type="button" class="sidebar-legal-link" data-legal-modal="terminos">Términos de uso</button>
+                        <button type="button" class="sidebar-legal-link" data-legal-modal="terminos" data-i18n="legal_terms">Términos de uso</button>
                         <span aria-hidden="true">·</span>
-                        <button type="button" class="sidebar-legal-link" data-legal-modal="privacidad">Aviso de privacidad</button>
+                        <button type="button" class="sidebar-legal-link" data-legal-modal="privacidad" data-i18n="legal_privacy">Aviso de privacidad</button>
                     </div>
                 </footer>
 
@@ -315,7 +437,7 @@
         </div>
 
         <!-- ========== FAB TRÁFICO Y LEYENDA ========== -->
-        <button id="fab-traffic" type="button" class="fab-traffic" title="Mostrar u ocultar tráfico en Mazatlán" aria-pressed="false" onclick="toggleTrafficLayer()">
+        <button id="fab-traffic" type="button" class="fab-traffic" title="Mostrar u ocultar tráfico en Mazatlán" data-i18n-title="fab_traffic_title" aria-pressed="false" onclick="toggleTrafficLayer()">
             <span class="traffic-fab-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="7" y="2" width="10" height="20" rx="4"></rect>
@@ -324,25 +446,25 @@
                     <circle cx="12" cy="17" r="1.4" fill="#10B981" stroke="none"></circle>
                 </svg>
             </span>
-            <span class="fab-traffic-label">Tráfico</span>
+            <span class="fab-traffic-label" data-i18n="fab_traffic">Tráfico</span>
             <span id="traffic-status-dot" class="traffic-status-dot level-fluido"></span>
         </button>
 
         <div id="traffic-legend" class="traffic-legend" style="display: none;" role="status" aria-live="polite">
             <div class="traffic-legend-header">
-                <strong id="traffic-legend-period">Flujo en Mazatlán</strong>
+                <strong id="traffic-legend-period" data-i18n="traffic_flow_title">Flujo en Mazatlán</strong>
                 <span id="traffic-legend-speed" class="traffic-legend-speed"></span>
             </div>
             <div class="traffic-legend-scale">
-                <span><i style="background:#10B981;"></i>Fluido</span>
-                <span><i style="background:#F59E0B;"></i>Moderado</span>
-                <span><i style="background:#EF4444;"></i>Lento</span>
+                <span><i style="background:#10B981;"></i><span data-i18n="traffic_fluid">Fluido</span></span>
+                <span><i style="background:#F59E0B;"></i><span data-i18n="traffic_moderate">Moderado</span></span>
+                <span><i style="background:#EF4444;"></i><span data-i18n="traffic_slow">Lento</span></span>
             </div>
             <div id="traffic-legend-source" class="traffic-legend-source"></div>
         </div>
 
         <!-- ========== FAB GEOLOCALIZACIÓN ========== -->
-        <button id="fab-location" class="fab-location" title="Mi ubicación">
+        <button id="fab-location" class="fab-location" title="Mi ubicación" data-i18n-title="fab_location_title">
             <img src="assets/icons/ui_ubicacion.svg" alt="Mi ubicación" style="width:22px; height:22px;">
         </button>
 
@@ -360,8 +482,8 @@
                 <div class="auth-icon-badge badge-blue">
                     <img src="assets/icons/ui_campana.svg" alt="">
                 </div>
-                <h2>Avisos</h2>
-                <p class="auth-subtitle">Estado del servicio y rutas en Mazatlán</p>
+                <h2 data-i18n="notices_title">Avisos</h2>
+                <p class="auth-subtitle" data-i18n="notices_sub">Estado del servicio y rutas en Mazatlán</p>
             </div>
             
             <div id="notifications-feed" style="display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; padding-right: 4px;">
@@ -372,23 +494,23 @@
                     <div class="pulse-report-head">
                         <span style="display:inline-flex;align-items:center;gap:6px;">
                             <img src="assets/icons/ui_alerta_desvio.svg" alt="" style="width:15px;height:15px;flex-shrink:0;">
-                            <span>Reportar bloqueo o incidente vial</span>
+                            <span data-i18n="notices_report_title">Reportar bloqueo o incidente vial</span>
                         </span>
-                        <button type="button" id="toggle-pulse-incident-form" class="pulse-mini-link">+ Reportar ahora</button>
+                        <button type="button" id="toggle-pulse-incident-form" class="pulse-mini-link" data-i18n="notices_report_now">+ Reportar ahora</button>
                     </div>
                     <form id="pulse-incident-form" style="display:none; flex-direction:column; gap:7px; margin-top:8px;">
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
                             <select id="pulse-inc-type" class="form-control" style="font-size:0.76rem; padding:6px 8px;">
-                                <option value="bloqueo">Bloqueo / Calle cerrada</option>
-                                <option value="accidente">Accidente / Choque</option>
-                                <option value="obras">Obras / Bacheo</option>
-                                <option value="inundacion">Calle inundada</option>
-                                <option value="desvio">Desvío de ruta</option>
-                                <option value="trafico_pesado">Tráfico muy lento</option>
-                                <option value="marcha_evento">Marcha / Evento</option>
-                                <option value="sin_servicio">Ya no están pasando</option>
-                                <option value="unidad_averiada">Camión descompuesto</option>
-                                <option value="otro">Otro incidente...</option>
+                                <option value="bloqueo" data-i18n="inc_opt_bloqueo">Bloqueo / Calle cerrada</option>
+                                <option value="accidente" data-i18n="inc_opt_accidente">Accidente / Choque</option>
+                                <option value="obras" data-i18n="inc_opt_obras">Obras / Bacheo</option>
+                                <option value="inundacion" data-i18n="inc_opt_inundacion">Calle inundada</option>
+                                <option value="desvio" data-i18n="inc_opt_desvio">Desvío de ruta</option>
+                                <option value="trafico_pesado" data-i18n="inc_opt_trafico">Tráfico muy lento</option>
+                                <option value="marcha_evento" data-i18n="inc_opt_marcha">Marcha / Evento</option>
+                                <option value="sin_servicio" data-i18n="inc_opt_sin_serv">Ya no están pasando</option>
+                                <option value="unidad_averiada" data-i18n="inc_opt_averiada">Camión descompuesto</option>
+                                <option value="otro" data-i18n="inc_opt_otro">Otro incidente...</option>
                             </select>
                             <select id="pulse-inc-zone" class="form-control" style="font-size:0.76rem; padding:6px 8px;">
                                 <option value="malecon">Malecón (Av. Del Mar)</option>
@@ -409,13 +531,13 @@
                                 <option value="pradera_dorada">Pradera Dorada / Villa Verde</option>
                                 <option value="urias">Urías / Sur</option>
                                 <option value="escobosa">Av. Óscar Pérez Escobosa</option>
-                                <option value="custom">Otra avenida, calle o colonia...</option>
+                                <option value="custom" data-i18n="inc_zone_custom">Otra avenida, calle o colonia...</option>
                             </select>
                         </div>
-                        <input type="text" id="pulse-inc-custom-type" class="form-control" placeholder="¿Qué está pasando? (ej. fuga de agua, semáforo apagado)" style="display:none; font-size:0.76rem; padding:6px 8px;" maxlength="80">
-                        <input type="text" id="pulse-inc-custom-zone" class="form-control" placeholder="Escribe avenida, calle o colonia (ej. Av. Reforma, Col. Juárez)" style="display:none; font-size:0.76rem; padding:6px 8px;" maxlength="120">
-                        <input type="text" id="pulse-inc-desc" class="form-control" placeholder="Detalle breve para coincidir (ej. choque frente al Acuario)" maxlength="260" style="font-size:0.76rem; padding:6px 8px;">
-                        <button type="submit" class="btn btn-primary" style="padding:7px 10px; font-size:0.78rem;">Enviar reporte en vivo (3 similares = Alerta)</button>
+                        <input type="text" id="pulse-inc-custom-type" class="form-control" placeholder="¿Qué está pasando? (ej. fuga de agua, semáforo apagado)" data-i18n-placeholder="inc_ph_custom_type" style="display:none; font-size:0.76rem; padding:6px 8px;" maxlength="80">
+                        <input type="text" id="pulse-inc-custom-zone" class="form-control" placeholder="Escribe avenida, calle o colonia (ej. Av. Reforma, Col. Juárez)" data-i18n-placeholder="inc_ph_custom_zone" style="display:none; font-size:0.76rem; padding:6px 8px;" maxlength="120">
+                        <input type="text" id="pulse-inc-desc" class="form-control" placeholder="Detalle breve para coincidir (ej. choque frente al Acuario)" data-i18n-placeholder="inc_ph_desc" maxlength="260" style="font-size:0.76rem; padding:6px 8px;">
+                        <button type="submit" class="btn btn-primary" data-i18n="inc_submit_btn" style="padding:7px 10px; font-size:0.78rem;">Enviar reporte en vivo (3 similares = Alerta)</button>
                     </form>
                     <div id="pulse-incidents-list" style="display:flex; flex-direction:column; gap:6px; margin-top:6px;"></div>
                 </div>
@@ -424,9 +546,9 @@
                         <img src="assets/icons/ui_moneda.svg" alt="">
                     </div>
                     <div>
-                        <h4 class="notice-title">Tarifa estudiantil: $3.50 MXN</h4>
-                        <p class="notice-body">Activa el modo <strong>Estudiante</strong> en Rutas o en "¿Cómo Llego?" para calcular tu viaje o transbordo usando credencial vigente / TIIE.</p>
-                        <span class="notice-time">Tarifa general: $13.00 – $16.00 MXN</span>
+                        <h4 class="notice-title" data-i18n="notice_student_title">Tarifa estudiantil: $3.50 MXN</h4>
+                        <p class="notice-body" data-i18n="notice_student_body">Activa el modo Estudiante en Rutas o en "¿Cómo Llego?" para calcular tu viaje o transbordo usando credencial vigente / TIIE.</p>
+                        <span class="notice-time" data-i18n="notice_student_time">Tarifa general: $13.00 – $16.00 MXN</span>
                     </div>
                 </div>
                 
@@ -435,9 +557,9 @@
                         <img src="assets/icons/ui_camion.svg" alt="">
                     </div>
                     <div>
-                        <h4 id="notice-catalog-count-title" class="notice-title">38 rutas y 472 paradas en Mazatlán</h4>
-                        <p class="notice-body">Consulta recorridos calle por calle con flechas de dirección, guarda tus rutas favoritas y comparte cualquier ruta o parada mediante código QR.</p>
-                        <span class="notice-time">Horario habitual: 5:30 AM – 10:30 PM</span>
+                        <h4 id="notice-catalog-count-title" class="notice-title">38 rutas y 545 paradas en Mazatlán</h4>
+                        <p class="notice-body" data-i18n="notice_catalog_body">Consulta recorridos calle por calle con flechas de dirección, guarda tus rutas favoritas y comparte cualquier ruta o parada mediante código QR.</p>
+                        <span class="notice-time" data-i18n="notice_catalog_time">Horario habitual: 5:30 AM – 10:30 PM</span>
                     </div>
                 </div>
                 
@@ -446,14 +568,14 @@
                         <img src="assets/icons/ui_ubicacion.svg" alt="">
                     </div>
                     <div>
-                        <h4 class="notice-title">Sentido de subida y transbordos</h4>
-                        <p class="notice-body">El planificador te indica en qué dirección pasa el camión, si te conviene cruzar la calle y dónde transbordar cuando no hay ruta directa.</p>
-                        <span class="notice-time">Disponible en "¿Cómo Llego?"</span>
+                        <h4 class="notice-title" data-i18n="notice_transfer_title">Sentido de subida y transbordos</h4>
+                        <p class="notice-body" data-i18n="notice_transfer_body">El planificador te indica en qué dirección pasa el camión, si te conviene cruzar la calle y dónde transbordar cuando no hay ruta directa.</p>
+                        <span class="notice-time" data-i18n="notice_transfer_time">Disponible en "¿Cómo Llego?"</span>
                     </div>
                 </div>
             </div>
 
-            <button id="notifications-report-btn" type="button" class="btn btn-secondary btn-full" style="margin-top: 14px; font-size: 0.82rem;">
+            <button id="notifications-report-btn" type="button" class="btn btn-secondary btn-full" data-i18n="notices_report_route_btn" style="margin-top: 14px; font-size: 0.82rem;">
                 ¿Notaste un desvío o cambio? Reportar ruta
             </button>
         </div>
@@ -473,55 +595,55 @@
                     <h2 id="account-username" style="margin:0;">Mi perfil</h2>
                     <span id="account-role-pill" style="display:none; font-size:0.68rem; font-weight:700; padding:2px 8px; border-radius:999px; background:#EEF2FF; color:#3730A3;">Admin</span>
                 </div>
-                <p class="auth-subtitle">Gestiona tu cuenta de Don Rutero</p>
+                <p class="auth-subtitle" data-i18n="acc_subtitle">Gestiona tu cuenta de Don Rutero</p>
             </div>
 
             <div id="account-meta-card" style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 5px; font-size: 0.78rem; color: var(--text-secondary);">
                 <div style="display:flex; justify-content:space-between; gap:8px;">
-                    <span style="color:var(--text-muted);">Correo</span>
+                    <span style="color:var(--text-muted);" data-i18n="acc_email">Correo</span>
                     <strong id="account-email" style="color:var(--text-primary); word-break:break-all; text-align:right;">—</strong>
                 </div>
                 <div style="display:flex; justify-content:space-between; gap:8px;">
-                    <span style="color:var(--text-muted);">Registrado</span>
+                    <span style="color:var(--text-muted);" data-i18n="acc_registered">Registrado</span>
                     <span id="account-created-at" style="color:var(--text-primary); text-align:right;">—</span>
                 </div>
             </div>
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button id="btn-toggle-edit-profile" type="button" class="btn btn-secondary btn-full" style="justify-content: flex-start;">
-                    <img src="assets/icons/ui_usuario.svg" alt="" style="width: 16px;"> Cambiar nombre de usuario
+                    <img src="assets/icons/ui_usuario.svg" alt="" style="width: 16px;"> <span data-i18n="acc_btn_edit_name">Cambiar nombre de usuario</span>
                 </button>
                 <form id="edit-profile-form" style="display: none; flex-direction: column; gap: 8px; padding: 10px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-sm);">
                     <div id="edit-profile-error" style="display: none; font-size: 0.76rem; color: var(--danger); font-weight: 600;"></div>
-                    <input type="text" id="edit-username-input" class="form-control" placeholder="Nuevo nombre de usuario (3-30 caracteres)" maxlength="30" required autocomplete="username">
-                    <span style="font-size:0.7rem; color:var(--text-muted);">Usa letras, números, punto (.), guion (-) o guion bajo (_).</span>
-                    <button type="submit" class="btn btn-primary btn-full" style="padding: 8px 12px; font-size: 0.82rem;">Guardar nombre</button>
+                    <input type="text" id="edit-username-input" class="form-control" placeholder="Nuevo nombre de usuario (3-30 caracteres)" data-i18n-placeholder="acc_ph_new_name" maxlength="30" required autocomplete="username">
+                    <span style="font-size:0.7rem; color:var(--text-muted);" data-i18n="acc_hint_name">Usa letras, números, punto (.), guion (-) o guion bajo (_).</span>
+                    <button type="submit" class="btn btn-primary btn-full" data-i18n="acc_btn_save_name" style="padding: 8px 12px; font-size: 0.82rem;">Guardar nombre</button>
                 </form>
 
                 <button id="btn-toggle-change-pwd" type="button" class="btn btn-secondary btn-full" style="justify-content: flex-start;">
-                    <img src="assets/icons/ui_candado.svg" alt="" style="width: 16px;"> Cambiar contraseña
+                    <img src="assets/icons/ui_candado.svg" alt="" style="width: 16px;"> <span data-i18n="acc_btn_change_pwd">Cambiar contraseña</span>
                 </button>
                 <form id="change-password-form" style="display: none; flex-direction: column; gap: 8px; padding: 10px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-sm);">
                     <div id="change-pwd-error" style="display: none; font-size: 0.76rem; color: var(--danger); font-weight: 600;"></div>
-                    <input type="password" id="current-password-input" class="form-control" placeholder="Contraseña actual" required autocomplete="current-password">
-                    <input type="password" id="new-password-input" class="form-control" placeholder="Nueva contraseña (8+, mayús, minús, núm, símbolo)" required autocomplete="new-password">
+                    <input type="password" id="current-password-input" class="form-control" placeholder="Contraseña actual" data-i18n-placeholder="acc_ph_cur_pwd" required autocomplete="current-password">
+                    <input type="password" id="new-password-input" class="form-control" placeholder="Nueva contraseña (8+, mayús, minús, núm, símbolo)" data-i18n-placeholder="acc_ph_new_pwd" required autocomplete="new-password">
                     <div id="change-pwd-rules" class="pwd-checklist" aria-live="polite"></div>
-                    <input type="password" id="confirm-new-password-input" class="form-control" placeholder="Confirmar nueva contraseña" required autocomplete="new-password">
-                    <button type="submit" class="btn btn-primary btn-full" style="padding: 8px 12px; font-size: 0.82rem;">Guardar nueva contraseña</button>
+                    <input type="password" id="confirm-new-password-input" class="form-control" placeholder="Confirmar nueva contraseña" data-i18n-placeholder="acc_ph_conf_pwd" required autocomplete="new-password">
+                    <button type="submit" class="btn btn-primary btn-full" data-i18n="acc_btn_save_pwd" style="padding: 8px 12px; font-size: 0.82rem;">Guardar nueva contraseña</button>
                 </form>
 
                 <hr style="border: 0; border-top: 1px solid var(--border); margin: 4px 0;">
-                <button id="account-logout-btn" type="button" class="btn btn-danger btn-full">
+                <button id="account-logout-btn" type="button" class="btn btn-danger btn-full" data-i18n="acc_logout_btn">
                     Cerrar sesión
                 </button>
-                <button id="btn-toggle-delete-account" type="button" style="background:none; border:none; padding:4px; font-size:0.75rem; color:var(--text-muted); cursor:pointer; text-decoration:underline; align-self:center;">
+                <button id="btn-toggle-delete-account" type="button" data-i18n="acc_delete_btn" style="background:none; border:none; padding:4px; font-size:0.75rem; color:var(--text-muted); cursor:pointer; text-decoration:underline; align-self:center;">
                     Eliminar mi cuenta
                 </button>
                 <div id="delete-account-box" style="display:none; flex-direction:column; gap:8px; padding:10px; background:#FEF2F2; border:1px solid #FECACA; border-radius:var(--radius-sm); font-size:0.76rem; color:#991B1B;">
-                    <span>Esta acción borrará permanentemente tu cuenta de Don Rutero.</span>
+                    <span data-i18n="acc_delete_warn">Esta acción borrará permanentemente tu cuenta de Don Rutero.</span>
                     <div style="display:flex; gap:8px;">
-                        <button id="btn-confirm-delete-account" type="button" class="btn btn-danger" style="flex:1; padding:6px 10px; font-size:0.76rem;">Sí, eliminar</button>
-                        <button id="btn-cancel-delete-account" type="button" class="btn btn-secondary" style="flex:1; padding:6px 10px; font-size:0.76rem;">Cancelar</button>
+                        <button id="btn-confirm-delete-account" type="button" class="btn btn-danger" data-i18n="acc_delete_yes" style="flex:1; padding:6px 10px; font-size:0.76rem;">Sí, eliminar</button>
+                        <button id="btn-cancel-delete-account" type="button" class="btn btn-secondary" data-i18n="acc_delete_no" style="flex:1; padding:6px 10px; font-size:0.76rem;">Cancelar</button>
                     </div>
                 </div>
             </div>
@@ -538,8 +660,8 @@
                 <div class="auth-icon-badge badge-blue">
                     <img src="assets/icons/ui_usuario.svg" alt="">
                 </div>
-                <h2>Iniciar Sesión</h2>
-                <p class="auth-subtitle">Bienvenido de nuevo a Don Rutero</p>
+                <h2 data-i18n="login_title">Iniciar Sesión</h2>
+                <p class="auth-subtitle" data-i18n="login_sub_default">Bienvenido de nuevo a Don Rutero</p>
             </div>
             
             <div id="login-error-banner" class="auth-error-banner" style="display: none;">
@@ -549,31 +671,31 @@
 
             <div id="google-login-section" style="display: none; flex-direction: column; gap: 12px; margin-bottom: 14px;">
                 <div id="google-signin-btn-login" style="display: flex; justify-content: center; min-height: 42px;"></div>
-                <div class="auth-divider"><span>o con tu usuario</span></div>
+                <div class="auth-divider"><span data-i18n="login_divider">o con tu usuario</span></div>
             </div>
 
             <form id="login-form" style="display:flex; flex-direction:column; gap:16px;">
                 <div class="form-group">
-                    <label for="login-username">Usuario o Correo</label>
+                    <label for="login-username" data-i18n="login_user_lbl">Usuario o Correo</label>
                     <div class="input-icon-wrapper">
                         <img src="assets/icons/ui_usuario.svg" class="input-icon" alt="">
-                        <input type="text" id="login-username" class="form-control input-with-icon" placeholder="Tu usuario o correo" required>
+                        <input type="text" id="login-username" class="form-control input-with-icon" placeholder="Tu usuario o correo" data-i18n-placeholder="login_user_ph" required>
                     </div>
                 </div>
                 <div class="form-group">
-                    <label for="login-password">Contraseña</label>
+                    <label for="login-password" data-i18n="login_pwd_lbl">Contraseña</label>
                     <div class="input-icon-wrapper">
                         <img src="assets/icons/ui_candado.svg" class="input-icon" alt="">
                         <input type="password" id="login-password" class="form-control input-with-icon" placeholder="••••••••" required>
                     </div>
                 </div>
                 <div style="text-align: right; margin-top: -6px;">
-                    <a href="#" id="open-forgot" class="auth-link-subtle">¿Olvidaste tu contraseña?</a>
+                    <a href="#" id="open-forgot" class="auth-link-subtle" data-i18n="login_forgot_link">¿Olvidaste tu contraseña?</a>
                 </div>
-                <button type="submit" class="btn btn-primary" style="width:100%; margin-top:4px;">Entrar a mi cuenta</button>
+                <button type="submit" class="btn btn-primary" data-i18n="login_submit_btn" style="width:100%; margin-top:4px;">Entrar a mi cuenta</button>
             </form>
             <div class="form-footer">
-                ¿No tienes cuenta? <a href="#" id="open-register">Regístrate aquí</a>
+                <span data-i18n="login_no_account">¿No tienes cuenta?</span> <a href="#" id="open-register" data-i18n="login_register_link">Regístrate aquí</a>
             </div>
         </div>
     </div>
@@ -589,7 +711,7 @@
                 </div>
                 <div>
                     <span class="menu-title" style="display:block; line-height:1.1;">Don Rutero</span>
-                    <span style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">Transporte urbano · Mazatlán</span>
+                    <span data-i18n="menu_subtitle" style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">Transporte urbano · Mazatlán</span>
                 </div>
             </div>
             <button id="close-menu-btn" class="btn-icon-round" title="Cerrar menú">
@@ -603,63 +725,63 @@
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_alerta_desvio.svg" alt="">
                 </div>
-                <span class="menu-item-label">Reportar o Sugerir ruta</span>
+                <span class="menu-item-label" data-i18n="menu_suggest">Reportar o Sugerir ruta</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('guia_app')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_buscar.svg" alt="">
                 </div>
-                <span class="menu-item-label">Cómo usar la app</span>
+                <span class="menu-item-label" data-i18n="menu_howto">Cómo usar la app</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('faq')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_campana.svg" alt="">
                 </div>
-                <span class="menu-item-label">Preguntas frecuentes</span>
+                <span class="menu-item-label" data-i18n="menu_faq">Preguntas frecuentes</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('transporte_mzt')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_camion.svg" alt="">
                 </div>
-                <span class="menu-item-label">Guía del transporte</span>
+                <span class="menu-item-label" data-i18n="menu_guide">Guía del transporte</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('acerca')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_ubicacion.svg" alt="">
                 </div>
-                <span class="menu-item-label">Acerca de Don Rutero</span>
+                <span class="menu-item-label" data-i18n="menu_about">Acerca de Don Rutero</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('terminos')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_escudo.svg" alt="">
                 </div>
-                <span class="menu-item-label">Términos de uso</span>
+                <span class="menu-item-label" data-i18n="menu_terms">Términos de uso</span>
             </div>
 
             <div class="menu-item" onclick="showMenuModal('privacidad')">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_candado_check.svg" alt="">
                 </div>
-                <span class="menu-item-label">Aviso de privacidad</span>
+                <span class="menu-item-label" data-i18n="menu_privacy">Aviso de privacidad</span>
             </div>
 
             <div id="menu-install-pwa-btn" class="menu-item" role="button" tabindex="0" style="display: none;">
                 <div class="menu-item-icon">
                     <img src="assets/icons/ui_camion.svg" alt="">
                 </div>
-                <span class="menu-item-label">Instalar app en dispositivo</span>
+                <span class="menu-item-label" data-i18n="menu_install">Instalar app en dispositivo</span>
             </div>
 
             <div id="menu-donate-btn" class="menu-item menu-item-donate" role="button" tabindex="0">
                 <div class="menu-item-icon donate-icon">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                 </div>
-                <span class="menu-item-label">Apoyar proyecto (Donaciones)</span>
+                <span class="menu-item-label" data-i18n="menu_donate">Apoyar proyecto (Donaciones)</span>
             </div>
         </div>
 
@@ -676,7 +798,7 @@
             </div>
 
             <div class="menu-footer-version">
-                © 2026 Don Rutero · Todos los derechos reservados<br>
+                <span data-i18n="footer_rights">© 2026 Don Rutero · Todos los derechos reservados</span><br>
                 <span style="font-weight:500; letter-spacing:0.4px; opacity:0.85;">Mazatlán, Sin. · Beta v1.0</span>
             </div>
         </div>
@@ -697,7 +819,7 @@
             <div id="info-modal-body" style="font-size:0.88rem; color:var(--text-secondary); line-height:1.65; margin-bottom:20px; white-space:pre-line; max-height:56vh; overflow-y:auto; padding-right:6px;">
                 Contenido
             </div>
-            <button id="info-modal-btn" class="btn btn-primary" style="width:100%; background:var(--primary);">Entendido</button>
+            <button id="info-modal-btn" class="btn btn-primary" data-i18n="info_understood" style="width:100%; background:var(--primary);">Entendido</button>
         </div>
     </div>
 
@@ -712,30 +834,30 @@
                     <img src="assets/icons/ui_alerta_desvio.svg" alt="" style="width:24px; height:24px;">
                 </div>
                 <div>
-                    <h2 style="font-family:var(--font-heading); font-size:1.25rem; font-weight:800; color:var(--text-primary); margin:0;">Reportar o Sugerir Ruta</h2>
-                    <div style="font-size:0.75rem; color:var(--text-muted);">Ayúdanos a mejorar el transporte en Mazatlán</div>
+                    <h2 data-i18n="report_title" style="font-family:var(--font-heading); font-size:1.25rem; font-weight:800; color:var(--text-primary); margin:0;">Reportar o Sugerir Ruta</h2>
+                    <div data-i18n="report_sub" style="font-size:0.75rem; color:var(--text-muted);">Ayúdanos a mejorar el transporte en Mazatlán</div>
                 </div>
             </div>
             <form id="report-form" style="display:flex; flex-direction:column; gap:12px;">
                 <div class="form-group">
-                    <label for="report-type" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Tipo de aporte</label>
+                    <label for="report-type" data-i18n="report_type_lbl" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Tipo de aporte</label>
                     <select id="report-type" class="form-control" style="cursor:pointer;" required>
-                        <option value="desvio">Reporte de Desvío u Obras en ruta</option>
-                        <option value="nueva_parada">Sugerir nueva Parada Oficial</option>
-                        <option value="falta_ruta">Falta una Ruta (Ej. Águilas del Pacífico)</option>
-                        <option value="correccion">Corregir Trayecto o Horario</option>
-                        <option value="general">Comentario o Sugerencia General</option>
+                        <option value="desvio" data-i18n="report_opt_desvio">Reporte de Desvío u Obras en ruta</option>
+                        <option value="nueva_parada" data-i18n="report_opt_parada">Sugerir nueva Parada Oficial</option>
+                        <option value="falta_ruta" data-i18n="report_opt_falta">Falta una Ruta (Ej. Águilas del Pacífico)</option>
+                        <option value="correccion" data-i18n="report_opt_corr">Corregir Trayecto o Horario</option>
+                        <option value="general" data-i18n="report_opt_gen">Comentario o Sugerencia General</option>
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="report-route" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Ruta / Colonia o Concesionario</label>
-                    <input type="text" id="report-route" class="form-control" placeholder="Ej. Alianza Cerritos, Águilas Chula Vista, Juárez..." required>
+                    <label for="report-route" data-i18n="report_route_lbl" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Ruta / Colonia o Concesionario</label>
+                    <input type="text" id="report-route" class="form-control" placeholder="Ej. Alianza Cerritos, Águilas Chula Vista, Juárez..." data-i18n-placeholder="report_route_ph" required>
                 </div>
                 <div class="form-group">
-                    <label for="report-desc" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Descripción y Detalles</label>
-                    <textarea id="report-desc" class="form-control" rows="3" placeholder="Describe el cambio, por dónde está pasando el camión o tu sugerencia..." required style="resize:vertical;"></textarea>
+                    <label for="report-desc" data-i18n="report_desc_lbl" style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">Descripción y Detalles</label>
+                    <textarea id="report-desc" class="form-control" rows="3" placeholder="Describe el cambio, por dónde está pasando el camión o tu sugerencia..." data-i18n-placeholder="report_desc_ph" required style="resize:vertical;"></textarea>
                 </div>
-                <button type="submit" class="btn btn-primary btn-full" style="margin-top:4px;">Enviar reporte</button>
+                <button type="submit" class="btn btn-primary btn-full" data-i18n="report_submit_btn" style="margin-top:4px;">Enviar reporte</button>
             </form>
         </div>
     </div>
@@ -753,8 +875,8 @@
                     <div class="auth-icon-badge badge-orange">
                         <img src="assets/icons/ui_escudo.svg" alt="">
                     </div>
-                    <h2>Crear cuenta</h2>
-                    <p class="auth-subtitle">Únete a la comunidad de transporte en Mazatlán</p>
+                    <h2 data-i18n="reg_title">Crear cuenta</h2>
+                    <p class="auth-subtitle" data-i18n="reg_sub">Únete a la comunidad de transporte en Mazatlán</p>
                 </div>
 
                 <div id="register-error-banner" class="auth-error-banner" style="display: none;">
@@ -764,56 +886,56 @@
 
                 <div id="google-register-section" style="display: none; flex-direction: column; gap: 12px;">
                     <div id="google-signin-btn-register" style="display: flex; justify-content: center; min-height: 42px;"></div>
-                    <div id="google-register-divider" class="auth-divider"><span>o regístrate con correo</span></div>
+                    <div id="google-register-divider" class="auth-divider"><span data-i18n="reg_divider">o regístrate con correo</span></div>
                 </div>
-                <div id="register-google-only-note" style="display: none; font-size: 0.82rem; color: var(--text-secondary); text-align: center; line-height: 1.45; padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;">
+                <div id="register-google-only-note" data-i18n="reg_google_note" style="display: none; font-size: 0.82rem; color: var(--text-secondary); text-align: center; line-height: 1.45; padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;">
                     Crea tu cuenta en un clic con Google (tu correo queda verificado al instante sin esperar códigos).
                 </div>
 
                 <form id="register-form" style="display:flex; flex-direction:column; gap:14px;">
                     <div class="form-group">
-                        <label for="register-email">Correo electrónico</label>
+                        <label for="register-email" data-i18n="reg_email_lbl">Correo electrónico</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_correo.svg" class="input-icon" alt="">
-                            <input type="email" id="register-email" class="form-control input-with-icon" placeholder="ejemplo@correo.com" required autocomplete="email">
+                            <input type="email" id="register-email" class="form-control input-with-icon" placeholder="ejemplo@correo.com" data-i18n-placeholder="reg_email_ph" required autocomplete="email">
                         </div>
                         <div id="register-email-hint" class="auth-field-hint" style="display: none;"></div>
                     </div>
                     <div class="form-group">
-                        <label for="register-confirm-email">Confirmar correo electrónico</label>
+                        <label for="register-confirm-email" data-i18n="reg_conf_email_lbl">Confirmar correo electrónico</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_correo.svg" class="input-icon" alt="">
-                            <input type="email" id="register-confirm-email" class="form-control input-with-icon" placeholder="Repite tu correo (ej. @gmail.com / @upsin.edu.mx)" required autocomplete="off">
+                            <input type="email" id="register-confirm-email" class="form-control input-with-icon" placeholder="Repite tu correo (ej. @gmail.com / @upsin.edu.mx)" data-i18n-placeholder="reg_conf_email_ph" required autocomplete="off">
                         </div>
                     </div>
                     <div class="form-group">
-                        <label for="register-username">Nombre de usuario</label>
+                        <label for="register-username" data-i18n="reg_user_lbl">Nombre de usuario</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_usuario.svg" class="input-icon" alt="">
-                            <input type="text" id="register-username" class="form-control input-with-icon" placeholder="Ej. juan_perez" required autocomplete="username">
+                            <input type="text" id="register-username" class="form-control input-with-icon" placeholder="Ej. juan_perez" data-i18n-placeholder="reg_user_ph" required autocomplete="username">
                         </div>
-                        <small id="register-username-note" class="auth-input-note">Sin espacios ni acentos (3–30 caracteres: letras, números, . _ -)</small>
+                        <small id="register-username-note" class="auth-input-note" data-i18n="reg_user_note">Sin espacios ni acentos (3–30 caracteres: letras, números, . _ -)</small>
                     </div>
                     <div class="form-group">
-                        <label for="register-password">Contraseña</label>
+                        <label for="register-password" data-i18n="reg_pwd_lbl">Contraseña</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_candado.svg" class="input-icon" alt="">
-                            <input type="password" id="register-password" class="form-control input-with-icon" placeholder="8+ caracteres, mayús, minús, núm y símbolo" required autocomplete="new-password">
+                            <input type="password" id="register-password" class="form-control input-with-icon" placeholder="8+ caracteres, mayús, minús, núm y símbolo" data-i18n-placeholder="reg_pwd_ph" required autocomplete="new-password">
                         </div>
                         <div id="register-pwd-rules" class="pwd-checklist" aria-live="polite"></div>
                     </div>
                     <div class="form-group">
-                        <label for="register-confirm-password">Confirmar contraseña</label>
+                        <label for="register-confirm-password" data-i18n="reg_conf_pwd_lbl">Confirmar contraseña</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_candado_check.svg" class="input-icon" alt="">
-                            <input type="password" id="register-confirm-password" class="form-control input-with-icon" placeholder="Repite tu contraseña" required autocomplete="new-password">
+                            <input type="password" id="register-confirm-password" class="form-control input-with-icon" placeholder="Repite tu contraseña" data-i18n-placeholder="reg_conf_pwd_ph" required autocomplete="new-password">
                         </div>
                     </div>
-                    <button type="submit" id="register-submit-btn" class="btn btn-primary btn-full" style="margin-top:4px;">Siguiente: Verificar correo</button>
-                    <p class="auth-legal-note">Al crear tu cuenta aceptas los <button type="button" class="auth-legal-link" data-legal-modal="terminos">Términos de uso</button> y el <button type="button" class="auth-legal-link" data-legal-modal="privacidad">Aviso de privacidad</button>.</p>
+                    <button type="submit" id="register-submit-btn" class="btn btn-primary btn-full" data-i18n="reg_submit_btn" style="margin-top:4px;">Siguiente: Verificar correo</button>
+                    <p class="auth-legal-note"><span data-i18n="reg_legal_prefix">Al crear tu cuenta aceptas los </span><button type="button" class="auth-legal-link" data-legal-modal="terminos" data-i18n="legal_terms">Términos de uso</button><span data-i18n="reg_legal_mid"> y el </span><button type="button" class="auth-legal-link" data-legal-modal="privacidad" data-i18n="legal_privacy">Aviso de privacidad</button>.</p>
                 </form>
                 <div class="form-footer" style="margin-top: 4px;">
-                    ¿Ya tienes cuenta? <a href="#" id="open-login">Inicia sesión</a>
+                    <span data-i18n="reg_has_account">¿Ya tienes cuenta?</span> <a href="#" id="open-login" data-i18n="reg_open_login">Inicia sesión</a>
                 </div>
             </div>
 
@@ -823,8 +945,8 @@
                     <div class="auth-icon-badge badge-cyan">
                         <img src="assets/icons/ui_correo.svg" alt="">
                     </div>
-                    <h2>Verificar correo</h2>
-                    <p class="auth-subtitle">Hemos enviado un código de 6 dígitos a:<br><strong id="register-email-display" style="color: var(--primary-dark); font-size: 0.95rem;"></strong></p>
+                    <h2 data-i18n="reg_step2_title">Verificar correo</h2>
+                    <p class="auth-subtitle"><span data-i18n="reg_step2_sub">Hemos enviado un código de 6 dígitos a:</span><br><strong id="register-email-display" style="color: var(--primary-dark); font-size: 0.95rem;"></strong></p>
                 </div>
 
                 <div id="verify-error-banner" class="auth-error-banner" style="display: none;">
@@ -834,14 +956,14 @@
 
                 <form id="verify-form" style="display:flex; flex-direction:column; gap:16px;">
                     <div class="form-group" style="text-align: center;">
-                        <label for="register-code-input" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 8px;">Ingresa tu código de verificación:</label>
+                        <label for="register-code-input" data-i18n="reg_step2_lbl" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 8px;">Ingresa tu código de verificación:</label>
                         <input type="text" id="register-code-input" class="form-control verification-input" placeholder="000000" maxlength="6" required autocomplete="off">
                     </div>
-                    <button type="submit" class="btn btn-primary btn-full" style="margin-top:4px;">Verificar y crear cuenta</button>
+                    <button type="submit" class="btn btn-primary btn-full" data-i18n="reg_step2_btn" style="margin-top:4px;">Verificar y crear cuenta</button>
                 </form>
                 <div class="form-footer" style="margin-top: 4px;">
-                    ¿No te llegó? <a href="#" id="resend-code-link">Reenviar código</a>
-                    <br><a href="#" id="back-to-step-1" style="font-size: 0.8rem; color: var(--text-muted); display: inline-block; margin-top: 6px;">Volver a corregir datos</a>
+                    <span data-i18n="reg_step2_resend_q">¿No te llegó?</span> <a href="#" id="resend-code-link" data-i18n="reg_step2_resend_link">Reenviar código</a>
+                    <br><a href="#" id="back-to-step-1" data-i18n="reg_step2_back" style="font-size: 0.8rem; color: var(--text-muted); display: inline-block; margin-top: 6px;">Volver a corregir datos</a>
                 </div>
             </div>
 
@@ -858,8 +980,8 @@
                 <div class="auth-icon-badge badge-cyan">
                     <img src="assets/icons/ui_candado_check.svg" alt="">
                 </div>
-                <h2>Recuperar contraseña</h2>
-                <p class="auth-subtitle">Te enviaremos un código de seguridad para restablecer tu acceso.</p>
+                <h2 data-i18n="forgot_title">Recuperar contraseña</h2>
+                <p class="auth-subtitle" data-i18n="forgot_sub">Te enviaremos un código de seguridad para restablecer tu acceso.</p>
             </div>
 
             <div id="forgot-error-banner" class="auth-error-banner" style="display: none;">
@@ -874,48 +996,48 @@
             <div id="forgot-step-1-email" style="display:flex; flex-direction:column; gap:16px;">
                 <form id="forgot-form" style="display:flex; flex-direction:column; gap:16px;">
                     <div class="form-group">
-                        <label for="forgot-email">Correo electrónico registrado</label>
+                        <label for="forgot-email" data-i18n="forgot_email_lbl">Correo electrónico registrado</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_correo.svg" class="input-icon" alt="">
-                            <input type="email" id="forgot-email" class="form-control input-with-icon" placeholder="ejemplo@correo.com" required autocomplete="email">
+                            <input type="email" id="forgot-email" class="form-control input-with-icon" placeholder="ejemplo@correo.com" data-i18n-placeholder="reg_email_ph" required autocomplete="email">
                         </div>
                         <div id="forgot-email-hint" class="auth-field-hint" style="display: none;"></div>
                     </div>
-                    <button type="submit" class="btn btn-primary btn-full" style="margin-top:4px;">Enviar código de recuperación</button>
+                    <button type="submit" class="btn btn-primary btn-full" data-i18n="forgot_send_btn" style="margin-top:4px;">Enviar código de recuperación</button>
                 </form>
             </div>
 
             <div id="forgot-step-2-reset" style="display:none; flex-direction:column; gap:14px;">
-                <p class="auth-subtitle">Código enviado a:<br><strong id="forgot-email-display" style="color: var(--primary-dark);"></strong></p>
+                <p class="auth-subtitle"><span data-i18n="forgot_sent_to">Código enviado a:</span><br><strong id="forgot-email-display" style="color: var(--primary-dark);"></strong></p>
                 <form id="reset-password-form" style="display:flex; flex-direction:column; gap:14px;">
                     <div class="form-group" style="text-align: center;">
-                        <label for="reset-code-input" style="font-size: 0.85rem; color: var(--text-secondary);">Código de 6 dígitos:</label>
+                        <label for="reset-code-input" data-i18n="forgot_code_lbl" style="font-size: 0.85rem; color: var(--text-secondary);">Código de 6 dígitos:</label>
                         <input type="text" id="reset-code-input" class="form-control verification-input" placeholder="000000" maxlength="6" required autocomplete="off">
                     </div>
                     <div class="form-group">
-                        <label for="reset-new-password">Nueva contraseña</label>
+                        <label for="reset-new-password" data-i18n="forgot_new_pwd_lbl">Nueva contraseña</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_candado.svg" class="input-icon" alt="">
-                            <input type="password" id="reset-new-password" class="form-control input-with-icon" placeholder="8+ caracteres, mayús, minús, núm y símbolo" required autocomplete="new-password">
+                            <input type="password" id="reset-new-password" class="form-control input-with-icon" placeholder="8+ caracteres, mayús, minús, núm y símbolo" data-i18n-placeholder="reg_pwd_ph" required autocomplete="new-password">
                         </div>
                         <div id="reset-pwd-rules" class="pwd-checklist" aria-live="polite"></div>
                     </div>
                     <div class="form-group">
-                        <label for="reset-confirm-password">Confirmar nueva contraseña</label>
+                        <label for="reset-confirm-password" data-i18n="forgot_conf_pwd_lbl">Confirmar nueva contraseña</label>
                         <div class="input-icon-wrapper">
                             <img src="assets/icons/ui_candado_check.svg" class="input-icon" alt="">
-                            <input type="password" id="reset-confirm-password" class="form-control input-with-icon" placeholder="Repite tu nueva contraseña" required autocomplete="new-password">
+                            <input type="password" id="reset-confirm-password" class="form-control input-with-icon" placeholder="Repite tu nueva contraseña" data-i18n-placeholder="forgot_conf_pwd_ph" required autocomplete="new-password">
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-primary btn-full" style="margin-top:4px;">Restablecer contraseña</button>
+                    <button type="submit" class="btn btn-primary btn-full" data-i18n="forgot_reset_btn" style="margin-top:4px;">Restablecer contraseña</button>
                 </form>
                 <div class="form-footer" style="margin-top: 2px;">
-                    ¿No te llegó? <a href="#" id="forgot-resend-code">Reenviar código</a>
-                    <br><a href="#" id="forgot-back-step-1" style="font-size: 0.8rem; color: var(--text-muted); display: inline-block; margin-top: 6px;">Usar otro correo</a>
+                    <span data-i18n="reg_step2_resend_q">¿No te llegó?</span> <a href="#" id="forgot-resend-code" data-i18n="reg_step2_resend_link">Reenviar código</a>
+                    <br><a href="#" id="forgot-back-step-1" data-i18n="forgot_other_email" style="font-size: 0.8rem; color: var(--text-muted); display: inline-block; margin-top: 6px;">Usar otro correo</a>
                 </div>
             </div>
             <div class="form-footer">
-                <a href="#" id="forgot-back-login">Volver a iniciar sesión</a>
+                <a href="#" id="forgot-back-login" data-i18n="forgot_back_login">Volver a iniciar sesión</a>
             </div>
         </div>
     </div>
@@ -927,14 +1049,14 @@
                 <img src="assets/icons/ui_cerrar.svg" alt="Cerrar" style="width:14px; height:14px;">
             </button>
             <div class="auth-header" style="margin-bottom: 14px;">
-                <h2 style="font-size: 1.12rem; margin: 0 0 4px 0;">QR de Paradero</h2>
-                <p class="auth-subtitle" style="margin: 0;">Escanea o descarga la tarjeta lista para tótem físico</p>
+                <h2 data-i18n="qr_title" style="font-size: 1.12rem; margin: 0 0 4px 0;">QR de Paradero</h2>
+                <p class="auth-subtitle" data-i18n="qr_sub" style="margin: 0;">Escanea o descarga la tarjeta lista para tótem físico</p>
             </div>
 
             <div class="qr-totem-card">
                 <div id="qr-accent-bar" class="qr-totem-bar"></div>
                 <div class="qr-totem-body">
-                    <span id="qr-entity-kind" class="qr-entity-kind">RUTA DE CAMIÓN</span>
+                    <span id="qr-entity-kind" class="qr-entity-kind" data-i18n="qr_kind_route">RUTA DE CAMIÓN</span>
                     <h3 id="qr-entity-title" class="qr-entity-title">Nombre</h3>
                     <p id="qr-entity-meta" class="qr-entity-meta"></p>
                     <div class="qr-totem-canvas-wrap">
@@ -944,15 +1066,15 @@
                 </div>
             </div>
 
-            <p id="qr-localhost-note" class="qr-localhost-note" style="display:none;">
+            <p id="qr-localhost-note" class="qr-localhost-note" data-i18n="qr_localhost_note" style="display:none;">
                 En desarrollo local (`localhost`), el enlace apunta a tu equipo; al abrirlo desde tu red local o dominio público, el QR dirigirá directo a esa URL.
             </p>
 
             <div class="qr-modal-actions">
-                <button id="btn-download-qr" type="button" class="btn btn-primary" style="flex: 1;">
+                <button id="btn-download-qr" type="button" class="btn btn-primary" data-i18n="qr_download_btn" style="flex: 1;">
                     Descargar tarjeta PNG
                 </button>
-                <button id="btn-copy-qr-url" type="button" class="btn btn-secondary" style="flex: 0 0 auto; padding: 0 14px;">
+                <button id="btn-copy-qr-url" type="button" class="btn btn-secondary" data-i18n="qr_copy_btn" style="flex: 0 0 auto; padding: 0 14px;">
                     Copiar enlace
                 </button>
             </div>
@@ -969,33 +1091,33 @@
                 <div class="auth-icon-badge donate-modal-badge">
                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                 </div>
-                <h2 style="font-size: 1.15rem; margin: 0 0 4px 0;">Apoya a Don Rutero</h2>
-                <p class="auth-subtitle" style="margin: 0;">Proyecto ciudadano gratuito en Mazatlán. Cualquier aporte (cualquier monto ya es suficiente para apoyar) ayuda a cubrir servidores, mapas y nuevas rutas.</p>
+                <h2 data-i18n="donate_title" style="font-size: 1.15rem; margin: 0 0 4px 0;">Apoya a Don Rutero</h2>
+                <p class="auth-subtitle" data-i18n="donate_sub" style="margin: 0;">Proyecto ciudadano gratuito en Mazatlán. Cualquier aporte (cualquier monto ya es suficiente para apoyar) ayuda a cubrir servidores, mapas y nuevas rutas.</p>
             </div>
 
             <!-- Transferencia SPEI / Tarjeta -->
             <div class="donate-spei-card">
                 <div class="donate-spei-header">
-                    <span class="donate-spei-title">Transferencia SPEI / Depósito</span>
+                    <span class="donate-spei-title" data-i18n="donate_spei_title">Transferencia SPEI / Depósito</span>
                     <span id="donate-bank-name" class="donate-bank-pill">Configura tu banco</span>
                 </div>
                 <div class="donate-detail-row">
-                    <span class="donate-detail-label">Titular</span>
+                    <span class="donate-detail-label" data-i18n="donate_holder">Titular</span>
                     <span id="donate-beneficiary" class="donate-detail-value">Don Rutero Mazatlán</span>
                 </div>
                 <div class="donate-copy-row">
                     <div style="min-width: 0;">
-                        <span class="donate-detail-label" style="display:block;">CLABE Interbancaria</span>
+                        <span class="donate-detail-label" data-i18n="donate_clabe" style="display:block;">CLABE Interbancaria</span>
                         <code id="donate-clabe" class="donate-code-value">0000 0000 0000 000000</code>
                     </div>
-                    <button id="btn-copy-clabe" type="button" class="btn btn-secondary donate-copy-btn">Copiar</button>
+                    <button id="btn-copy-clabe" type="button" class="btn btn-secondary donate-copy-btn" data-i18n="donate_copy">Copiar</button>
                 </div>
                 <div id="donate-card-row" class="donate-copy-row" style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border);">
                     <div style="min-width: 0;">
-                        <span class="donate-detail-label" style="display:block;">Tarjeta débito (OXXO</span>
+                        <span class="donate-detail-label" data-i18n="donate_card" style="display:block;">Tarjeta débito (OXXO)</span>
                         <code id="donate-card-number" class="donate-code-value">0000 0000 0000 0000</code>
                     </div>
-                    <button id="btn-copy-card" type="button" class="btn btn-secondary donate-copy-btn">Copiar</button>
+                    <button id="btn-copy-card" type="button" class="btn btn-secondary donate-copy-btn" data-i18n="donate_copy">Copiar</button>
                 </div>
                 <p id="donate-config-hint" class="donate-config-hint" style="display:none;">
                     Reemplaza los datos de muestra en <code>DONATION_CONFIG</code> dentro de <code>js/app.js</code> con tu CLABE y enlace real antes de publicar.
@@ -1015,6 +1137,7 @@
     
     <!-- Scripts -->
     <script src="js/vendor/qrcode.min.js"></script>
+    <script src="js/i18n.js"></script>
     <script src="js/api.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/map.js"></script>
