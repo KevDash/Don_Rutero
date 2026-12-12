@@ -43,6 +43,10 @@ public class AuthController {
     private static final int MAX_REGISTER_PER_10_MIN = 3;
     private static final long REGISTER_DAY_WINDOW_MS = 24 * 60 * 60 * 1000L;
     private static final int MAX_REGISTER_PER_DAY = 6;
+    private static final long EMAIL_COOLDOWN_WINDOW_MS = 90 * 1000L;
+    private static final int MAX_EMAIL_PER_COOLDOWN = 1;
+    private static final long EMAIL_DAY_WINDOW_MS = 24 * 60 * 60 * 1000L;
+    private static final int MAX_EMAIL_PER_DAY = 5;
     private static final Set<String> BLOCKED_EMAIL_DOMAINS = Set.of(
             "example.com", "example.org", "example.net", "test.com", "localhost",
             "mailinator.com", "guerrillamail.com", "yopmail.com", "tempmail.com",
@@ -58,6 +62,8 @@ public class AuthController {
     private final Map<String, RateLimitEntry> rateLimits = new ConcurrentHashMap<>();
     private final Map<String, RateLimitEntry> registerShortLimits = new ConcurrentHashMap<>();
     private final Map<String, RateLimitEntry> registerDayLimits = new ConcurrentHashMap<>();
+    private final Map<String, RateLimitEntry> emailCooldownLimits = new ConcurrentHashMap<>();
+    private final Map<String, RateLimitEntry> emailDayLimits = new ConcurrentHashMap<>();
 
     @Value("${app.auth.expose-demo-codes:false}")
     private boolean exposeDemoCodes;
@@ -137,6 +143,15 @@ public class AuthController {
                 || isKeyRateLimitedInStore(registerDayLimits, ip, REGISTER_DAY_WINDOW_MS, MAX_REGISTER_PER_DAY, true);
     }
 
+    private boolean isEmailSendRateLimited(String emailKey) {
+        return isKeyRateLimitedInStore(emailCooldownLimits, emailKey, EMAIL_COOLDOWN_WINDOW_MS, MAX_EMAIL_PER_COOLDOWN, true)
+                || isKeyRateLimitedInStore(emailDayLimits, emailKey, EMAIL_DAY_WINDOW_MS, MAX_EMAIL_PER_DAY, true);
+    }
+
+    private boolean isClassicPasswordRegistrationBlocked() {
+        return googleAuthService.isEnabled() && !requireEmailVerification;
+    }
+
     private boolean isDisallowedTestDomain(String emailStr) {
         int atIdx = emailStr.lastIndexOf('@');
         if (atIdx <= 0 || atIdx >= emailStr.length() - 1) return true;
@@ -210,6 +225,10 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> registerUser(@RequestBody AuthRequest registerRequest, HttpServletRequest httpReq) {
+        if (isClassicPasswordRegistrationBlocked()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Por ahora el registro está habilitado únicamente con Google."));
+        }
         if (isRegisterRateLimited(httpReq)) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", "Demasiados registros recientes desde esta red. Intenta más tarde."));
@@ -271,7 +290,8 @@ public class AuthController {
                 "requireEmailVerification", requireEmailVerification,
                 "smtpConfigured", emailService.isSmtpConfigured(),
                 "googleEnabled", googleAuthService.isEnabled(),
-                "googleClientId", googleAuthService.isEnabled() ? googleAuthService.getClientId() : ""
+                "googleClientId", googleAuthService.isEnabled() ? googleAuthService.getClientId() : "",
+                "classicRegistrationEnabled", !isClassicPasswordRegistrationBlocked()
         ));
     }
 
@@ -345,6 +365,10 @@ public class AuthController {
 
     @PostMapping("/send-verification")
     public ResponseEntity<?> sendVerificationCode(@RequestBody Map<String, String> request, HttpServletRequest httpReq) {
+        if (isClassicPasswordRegistrationBlocked()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Por ahora el registro y verificación de correo están habilitados mediante Google."));
+        }
         if (isRateLimited(httpReq, "send-verification")) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", "Demasiadas solicitudes. Espera un minuto e inténtalo de nuevo."));
@@ -368,6 +392,11 @@ public class AuthController {
                     "skipVerification", true,
                     "message", "Registro directo habilitado en modo beta."
             ));
+        }
+
+        if (isEmailSendRateLimited("verify:" + email)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Ya enviamos un código reciente a este correo. Espera un momento antes de pedir otro."));
         }
 
         String code = String.valueOf(secureRandom.nextInt(900000) + 100000);
@@ -406,30 +435,34 @@ public class AuthController {
             return ResponseEntity.badRequest().body(Map.of("error", "Por favor ingresa un correo electrónico válido."));
         }
 
-        User user = userRepository.findByEmail(email).orElse(null);
-        if (user == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("error", "No encontramos ninguna cuenta registrada con ese correo en Don Rutero."));
+        if (isEmailSendRateLimited("forgot:" + email)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Ya procesamos una solicitud reciente para este correo. Espera un momento."));
         }
 
-        String code = String.valueOf(secureRandom.nextInt(900000) + 100000);
-        storeVerificationCode(pendingResetCodes, email, code);
-        boolean sentBySmtp;
-        try {
-            sentBySmtp = emailService.sendPasswordResetEmail(email, code);
-        } catch (IllegalStateException ex) {
-            pendingResetCodes.remove(email);
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", ex.getMessage()));
-        }
+        boolean smtpConfigured = emailService.isSmtpConfigured();
+        User user = userRepository.findByEmail(email).orElse(null);
 
         Map<String, Object> body = new HashMap<>();
-        body.put("message", sentBySmtp
-                ? "Enviamos un código de 6 dígitos a tu correo para restablecer tu contraseña."
-                : "Código de recuperación generado en modo local.");
-        body.put("smtpSent", sentBySmtp);
-        if (!sentBySmtp && exposeDemoCodes) {
-            body.put("code", code);
+        body.put("message", smtpConfigured
+                ? "Si el correo está registrado en Don Rutero, enviamos un código de 6 dígitos para restablecer tu contraseña."
+                : "Solicitud procesada. Si el correo está registrado y el envío SMTP está activo, recibirás tu código.");
+        body.put("smtpSent", smtpConfigured);
+
+        if (user != null) {
+            String code = String.valueOf(secureRandom.nextInt(900000) + 100000);
+            storeVerificationCode(pendingResetCodes, email, code);
+            boolean sentBySmtp;
+            try {
+                sentBySmtp = emailService.sendPasswordResetEmail(email, code);
+            } catch (IllegalStateException ex) {
+                pendingResetCodes.remove(email);
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(Map.of("error", ex.getMessage()));
+            }
+            if (!sentBySmtp && exposeDemoCodes) {
+                body.put("code", code);
+            }
         }
         return ResponseEntity.ok(body);
     }

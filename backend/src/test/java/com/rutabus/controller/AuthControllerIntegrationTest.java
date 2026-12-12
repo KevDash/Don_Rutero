@@ -2,6 +2,7 @@ package com.rutabus.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rutabus.security.JwtTokenProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -41,6 +42,9 @@ class AuthControllerIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JwtTokenProvider jwtTokenProvider;
 
     @Test
     void rejectsNonExistentMailDomainWithBadRequest() throws Exception {
@@ -129,12 +133,18 @@ class AuthControllerIntegrationTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
 
-        // 7. Forgot password rejects unregistered email & succeeds for registered email
+        // 7. Forgot password responde 200 uniforme sin enumerar cuentas y respeta cooldown por correo
         mockMvc.perform(post("/api/auth/forgot-password")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("email", "noregistrado_999@gmail.com"))))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error", containsString("No encontramos")));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").doesNotExist());
+
+        // Segundo intento inmediato al mismo correo debe ser limitado por cooldown (429)
+        mockMvc.perform(post("/api/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("email", "noregistrado_999@gmail.com"))))
+                .andExpect(status().isTooManyRequests());
 
         MvcResult forgotRes = mockMvc.perform(post("/api/auth/forgot-password")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -176,5 +186,20 @@ class AuthControllerIntegrationTest {
                                 "username", "bruteforce_target_acct",
                                 "password", "Wrong#1234"))))
                 .andExpect(status().isTooManyRequests());
+
+        // 9. La revocación JWT sobrevive aunque se limpie la caché en memoria (reinicio de contenedor)
+        var mapField = JwtTokenProvider.class.getDeclaredField("invalidatedBeforeMs");
+        mapField.setAccessible(true);
+        ((Map<?, ?>) mapField.get(jwtTokenProvider)).clear();
+        mockMvc.perform(get("/api/auth/verify")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+
+        // 10. Filtro de límite de tamaño JSON rechaza payloads públicos > 512 KB con 413
+        String oversizedPayload = "{\"username\":\"" + "a".repeat(600_000) + "\",\"password\":\"x\"}";
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(oversizedPayload))
+                .andExpect(status().isPayloadTooLarge());
     }
 }

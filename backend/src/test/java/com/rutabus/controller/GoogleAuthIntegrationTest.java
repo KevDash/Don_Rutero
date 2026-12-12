@@ -42,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.sql.init.mode=never",
+        "app.auth.require-email-verification=false",
         "app.auth.google-client-id=test-google-client-id.apps.googleusercontent.com"
 })
 class GoogleAuthIntegrationTest {
@@ -119,7 +120,18 @@ class GoogleAuthIntegrationTest {
         mockMvc.perform(get("/api/auth/config"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.googleEnabled", is(true)))
+                .andExpect(jsonPath("$.classicRegistrationEnabled", is(false)))
                 .andExpect(jsonPath("$.googleClientId", is("test-google-client-id.apps.googleusercontent.com")));
+
+        // En modo solo-Google sin verificación SMTP, el registro clásico por correo debe bloquearse
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "bypass_classic",
+                                "email", "bypass_classic@gmail.com",
+                                "password", "ClaveFuerte!9"
+                        ))))
+                .andExpect(status().isForbidden());
 
         MvcResult firstRes = mockMvc.perform(post("/api/auth/google")
                         .contentType(MediaType.APPLICATION_JSON)

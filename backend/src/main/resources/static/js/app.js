@@ -563,8 +563,8 @@ function renderCompareRoutesBar() {
     chipsEl.innerHTML = comparedRouteIds.map((id) => {
         const route = allRoutes.find(r => Number(r.id) === id);
         if (!route) return '';
-        return `<button type="button" class="compare-chip-pill" onclick="toggleCompareRoute(${route.id})" title="Quitar de comparación">
-            <span style="width:9px;height:9px;border-radius:50%;background:${escapeUserHtml(route.color || '#E63E21')};display:inline-block;"></span>
+        return `<button type="button" class="compare-chip-pill" onclick="toggleCompareRoute(${Number(route.id)})" title="Quitar de comparación">
+            <span style="width:9px;height:9px;border-radius:50%;background:${safeUserColor(route.color, '#E63E21')};display:inline-block;"></span>
             <span>${escapeUserHtml(route.name)}</span>
             <span aria-hidden="true" style="opacity:0.65;">&times;</span>
         </button>`;
@@ -650,8 +650,9 @@ function renderRoutes(routes, options = {}) {
     routes.forEach(route => {
         const card = document.createElement('div');
         const isCompared = compareModeActive && comparedRouteIds.includes(Number(route.id));
+        const safeRouteColor = safeUserColor(route.color, '#E63E21');
         card.className = `route-card${isCompared ? ' is-compared' : ''}`;
-        card.style.setProperty('--card-accent', route.color);
+        card.style.setProperty('--card-accent', safeRouteColor);
         card.dataset.id = route.id;
 
         const isAguilas = (route.name && route.name.toLowerCase().includes('aguila')) ||
@@ -685,7 +686,7 @@ function renderRoutes(routes, options = {}) {
         }
 
         card.innerHTML = `
-            <div class="route-indicator" style="background-color:${route.color}; color:${route.color};"></div>
+            <div class="route-indicator" style="background-color:${safeRouteColor}; color:${safeRouteColor};"></div>
             <div class="route-info">
                 <div class="route-card-top">
                     <div class="route-name">${escapeUserHtml(route.name)}</div>
@@ -834,8 +835,9 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     mainList.style.display = 'none';
 
     const title = document.getElementById('detail-title');
+    const safeDetailColor = safeUserColor(route.color, '#E63E21');
     title.textContent = route.name;
-    title.style.borderLeft = `4px solid ${route.color}`;
+    title.style.borderLeft = `4px solid ${safeDetailColor}`;
     title.style.paddingLeft = '10px';
 
     const detailFavBtn = document.getElementById('detail-fav-btn');
@@ -879,14 +881,14 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     }
     const normalPrice = getRouteNormalPrice(route);
     const studentPrice = getRouteStudentPrice(route);
-    metaContainer.innerHTML += `<span class="route-meta-tag price"><img src="assets/icons/ui_moneda.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('fare_normal'))} $${normalPrice.toFixed(2)}</span>`;
+    metaContainer.innerHTML += `<span class="route-meta-tag price"><img src="assets/icons/ui_moneda.svg" alt="" width="14" height="14" class="tag-icon">${escapeUserHtml(tUi('fare_normal'))} $${normalPrice.toFixed(2)}</span>`;
     metaContainer.innerHTML += `<span class="route-meta-tag" style="background:#ECFDF5; color:#047857; border-color:#A7F3D0;">${escapeUserHtml(tUi('fare_student'))} $${studentPrice.toFixed(2)}</span>`;
     if (route.frequencyMinutes) {
-        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_every_min', { m: route.frequencyMinutes }))}</span>`;
+        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" width="14" height="14" class="tag-icon">${escapeUserHtml(tUi('detail_every_min', { m: route.frequencyMinutes }))}</span>`;
     }
-    metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_hours'))}</span>`;
+    metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/ui_reloj.svg" alt="" width="14" height="14" class="tag-icon">${escapeUserHtml(tUi('detail_hours'))}</span>`;
     if (routeStops.length > 0) {
-        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/pin_parada.svg" alt="" class="tag-icon">${escapeUserHtml(tUi('detail_stops_count', { n: routeStops.length }))}</span>`;
+        metaContainer.innerHTML += `<span class="route-meta-tag"><img src="assets/icons/pin_parada.svg" alt="" width="14" height="14" class="tag-icon">${escapeUserHtml(tUi('detail_stops_count', { n: routeStops.length }))}</span>`;
     }
     if (routeCoords.length > 0) {
         metaContainer.innerHTML += `<span class="route-meta-tag verified-badge" title="${escapeUserHtml(tUi('detail_verified_title'))}"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><polyline points="20 6 9 17 4 12"></polyline></svg>${escapeUserHtml(tUi('detail_verified_badge'))}</span>`;
@@ -905,7 +907,7 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
             item.style.cursor = 'pointer';
             item.title = 'Ver parada en el mapa';
             item.innerHTML = `
-                <div class="timeline-dot" style="border-color:${route.color}"></div>
+                <div class="timeline-dot" style="border-color:${safeDetailColor}"></div>
                 <div>
                     <div class="timeline-title">${escapeUserHtml(rs.stop.name)}</div>
                     <div style="font-size:0.75rem; color:var(--text-muted);">${escapeUserHtml(tUi('detail_stop_order', { n: rs.stopOrder }))}</div>
@@ -1702,6 +1704,9 @@ async function fetchOSMPlaces(query, dropdownId, type) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const seq = (prev ? prev.seq : 0) + 1;
     _osmRequests.set(dropdownId, { seq, controller });
+    const timeoutId = controller ? setTimeout(() => {
+        try { controller.abort('timeout'); } catch (_) {}
+    }, 6000) : null;
 
     const expanded = expandOsmQuery(query);
     const params = new URLSearchParams({
@@ -1718,6 +1723,7 @@ async function fetchOSMPlaces(query, dropdownId, type) {
 
     try {
         const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        if (timeoutId) clearTimeout(timeoutId);
         const data = await response.json();
 
         const currentReq = _osmRequests.get(dropdownId);
@@ -1808,15 +1814,27 @@ async function fetchOSMPlaces(query, dropdownId, type) {
             dropdown.querySelectorAll('.search-suggestion-item[data-osm-suggestion="true"]').forEach(el => el.remove());
             dropdown.innerHTML += html;
         } else if (placeholder) {
-            placeholder.innerHTML = `No se encontraron colonias, calles ni destinos en Mazatlán para "<b>${escapeUserHtml(query)}</b>"`;
+            if (type === 'main') {
+                dropdown.style.display = 'none';
+                dropdown.innerHTML = '';
+            } else {
+                placeholder.innerHTML = `No se encontraron colonias, calles ni destinos en Mazatlán para "<b>${escapeUserHtml(query)}</b>"`;
+            }
         }
     } catch (e) {
-        if (e && e.name === 'AbortError') return;
-        console.error("OSM Geocoding Error:", e);
+        if (timeoutId) clearTimeout(timeoutId);
+        const aborted = e && e.name === 'AbortError';
+        if (aborted && controller && controller.signal && controller.signal.reason !== 'timeout') return;
+        if (!aborted) console.error("OSM Geocoding Error:", e);
         const dropdown = document.getElementById(dropdownId);
         const placeholder = dropdown ? dropdown.querySelector('[data-empty-placeholder="true"]') : null;
         if (placeholder) {
-            placeholder.innerHTML = `Sin resultados locales para "<b>${escapeUserHtml(query)}</b>"`;
+            if (type === 'main' && dropdown) {
+                dropdown.style.display = 'none';
+                dropdown.innerHTML = '';
+            } else {
+                placeholder.innerHTML = `Sin resultados locales para "<b>${escapeUserHtml(query)}</b>"`;
+            }
         }
     }
 }
@@ -1927,9 +1945,14 @@ function renderSearchSuggestions(q) {
     html = topEntries.map(e => e.html).join('');
     
     if (matchesCount === 0) {
+        if (query.length < 3) {
+            dropdown.innerHTML = '';
+            dropdown.style.display = 'none';
+            return;
+        }
         html = `
-            <div data-empty-placeholder="true" style="padding: 14px; text-align: center; color: var(--text-muted); font-size: 0.85rem;">
-                Buscando coincidencias o lugares cercanos para "<b>${escapeUserHtml(q)}</b>"...
+            <div data-empty-placeholder="true" style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-size: 0.8rem;">
+                Buscando en el mapa lugares para "<b>${escapeUserHtml(q)}</b>"...
             </div>
         `;
     }
@@ -2221,8 +2244,30 @@ function clearTripPlanner({ silent = false } = {}) {
     }
 }
 
+function refreshTripEndpointPins() {
+    if (!mapInstance || typeof L === 'undefined') return;
+    clearTripMapMarkers({ clearLocationMarker: true });
+    if (selectedOrigin && selectedOrigin.lat != null && selectedOrigin.lng != null) {
+        window._tripOrigMarker = L.marker([selectedOrigin.lat, selectedOrigin.lng], {
+            zIndexOffset: 1100,
+            icon: createTeardropPinIcon('#10B981', 'A')
+        })
+            .addTo(mapInstance)
+            .bindPopup(`<b>Origen</b><br>${escapeUserHtml(selectedOrigin.name || '')}`);
+    }
+    if (selectedDestination && selectedDestination.lat != null && selectedDestination.lng != null) {
+        window._tripDestMarker = L.marker([selectedDestination.lat, selectedDestination.lng], {
+            zIndexOffset: 1100,
+            icon: createTeardropPinIcon('#E63E21', 'B')
+        })
+            .addTo(mapInstance)
+            .bindPopup(`<b>Destino</b><br>${escapeUserHtml(selectedDestination.name || '')}`);
+    }
+}
+
 function swapTripOriginDestination() {
     cancelTripMapPickMode();
+    if (typeof stopOnboardTrip === 'function') stopOnboardTrip({ silent: true });
     const origInput = document.getElementById('origin-input');
     const destInput = document.getElementById('destination-input');
 
@@ -2242,12 +2287,12 @@ function swapTripOriginDestination() {
     if (origSug) origSug.style.display = 'none';
     if (destSug) destSug.style.display = 'none';
     updateActiveTouristChip(null);
+    clearMapDrawings();
+    refreshTripEndpointPins();
 
     if (selectedOrigin && selectedDestination) {
         calculateTripRoute();
     } else {
-        clearTripMapMarkers({ clearLocationMarker: true });
-        clearMapDrawings();
         showToast('Origen y destino invertidos');
     }
 }
@@ -3092,6 +3137,8 @@ async function calculateTripRoute() {
     }
 
     const reqSeq = ++_latestTripCalcSeq;
+    window._forceShowBusOnShortTrip = false;
+    if (typeof clearMapDrawings === 'function') clearMapDrawings();
     const originSnap = Object.assign({}, selectedOrigin);
     const destSnap = Object.assign({}, selectedDestination);
     const maxWalkSnap = tripMaxWalkMeters || 1000;
@@ -3143,7 +3190,9 @@ function renderCalculatedTripResults() {
 
     const sorted = getSortedTripOptions(candidates, tripSortMode).slice(0, 4);
     window._tripComputedOptions = sorted;
-    if (sortTabs) sortTabs.style.display = sorted.length > 0 ? 'grid' : 'none';
+    const isVeryShortWalk = isFinite(meta.directWalkDist) && meta.directWalkDist <= 120;
+    const hideBusesForWalk = isVeryShortWalk && !window._forceShowBusOnShortTrip;
+    if (sortTabs) sortTabs.style.display = (!hideBusesForWalk && sorted.length > 0) ? 'grid' : 'none';
 
     let html = '';
     html += formatNightScheduleBannerHtml(getMazatlanServiceScheduleNotice());
@@ -3151,10 +3200,16 @@ function renderCalculatedTripResults() {
     if (meta.directWalkDist <= 350) {
         const walkMinsEst = Math.max(1, Math.round(meta.directWalkDist / 80));
         html += `
-            <div class="location-status-banner" style="margin-bottom: 4px;">
+            <div class="location-status-banner" style="margin-bottom: 4px; flex-direction: column; align-items: flex-start; gap: 8px;">
                 <div>${escapeUserHtml(tUi('trip_walkable_hint', { m: Math.round(meta.directWalkDist), min: walkMinsEst }))}</div>
+                ${(hideBusesForWalk && sorted.length > 0) ? `<button type="button" class="btn btn-secondary" style="padding: 5px 10px; font-size: 0.75rem;" onclick="window._forceShowBusOnShortTrip = true; renderCalculatedTripResults();">${escapeUserHtml(tUi('trip_show_buses_anyway'))}</button>` : ''}
             </div>
         `;
+    }
+
+    if (hideBusesForWalk) {
+        container.innerHTML = html;
+        return;
     }
 
     if (sorted.length === 0) {
@@ -3201,19 +3256,20 @@ function renderCalculatedTripResults() {
 
         if (opt.type === 'direct') {
             const r = opt.routeA;
+            const safeColorR = safeUserColor(r.color, '#E63E21');
             const directWord = tUi('trip_direct');
             const badgeText = isBest ? `${bestLabelPrefix} · ${directWord}` : directWord;
             const boardPlace = opt.boardLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.boardLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
             const alightPlace = opt.alightLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.alightLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
 
             html += `
-                <div class="route-card trip-card" style="border-left: 4px solid ${r.color}; flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
+                <div class="route-card trip-card" style="border-left: 4px solid ${safeColorR}; flex-direction: column; gap: 0;" onclick="toggleTripCard(this, ${idx})">
                     <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                            <div style="background: ${r.color}; width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;"></div>
+                            <div style="background: ${safeColorR}; width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;"></div>
                             <div>
                                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                    <span style="background: ${r.color}15; color: ${r.color}; font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${escapeUserHtml(badgeText)}</span>
+                                    <span style="background: ${safeColorR}15; color: ${safeColorR}; font-weight: 700; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase;">${escapeUserHtml(badgeText)}</span>
                                     ${timeLabel ? `<span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">${timeLabel}${kmText ? ` · ${escapeUserHtml(kmText)}` : ''}</span>` : ''}
                                     ${walkLabel ? `<span style="font-size: 0.71rem; color: var(--text-muted);">${escapeUserHtml(walkLabel)}</span>` : ''}
                                     ${trafficBadgeHtml}
@@ -3260,6 +3316,8 @@ function renderCalculatedTripResults() {
         } else {
             const rA = opt.routeA;
             const rB = opt.routeB;
+            const safeColorA = safeUserColor(rA.color, '#E63E21');
+            const safeColorB = safeUserColor(rB.color, '#E63E21');
             const transferWord = tUi('trip_transfer');
             const badgeText = isBest ? `${bestLabelPrefix} · ${transferWord}` : transferWord;
             const boardPlace = opt.boardLabel ? escapeUserHtml(tUi('trip_near_stop', { name: opt.boardLabel })) : escapeUserHtml(tUi('trip_nearest_point'));
@@ -3278,9 +3336,9 @@ function renderCalculatedTripResults() {
                                 ${trafficBadgeHtml}
                             </div>
                             <h4 style="margin: 4px 0 0 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); line-height: 1.3;">
-                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rA.color}; margin-right:4px;"></span>${escapeUserHtml(rA.name)}
+                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${safeColorA}; margin-right:4px;"></span>${escapeUserHtml(rA.name)}
                                 <span style="color:var(--text-muted); font-weight:500;"> → </span>
-                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${rB.color}; margin-right:4px;"></span>${escapeUserHtml(rB.name)}
+                                <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${safeColorB}; margin-right:4px;"></span>${escapeUserHtml(rB.name)}
                             </h4>
                         </div>
                         ${tripFareHtml}
@@ -3784,6 +3842,9 @@ function setupEventListeners() {
         btn.addEventListener('click', () => {
             if (window.DonRuteroI18n && typeof window.DonRuteroI18n.setLang === 'function') {
                 window.DonRuteroI18n.setLang(btn.dataset.lang);
+                if (typeof window.updateFilterScrollHints === 'function') {
+                    requestAnimationFrame(window.updateFilterScrollHints);
+                }
             }
         });
     });
@@ -3947,9 +4008,29 @@ function setupEventListeners() {
     if (compareClearBtn) compareClearBtn.addEventListener('click', clearComparedRoutes);
     if (compareExitBtn) compareExitBtn.addEventListener('click', () => toggleCompareMode(false));
 
-    // Filter pills
+    // Filter pills + indicador de scroll horizontal
+    const filterPillsEl = document.getElementById('filter-pills-list');
+    const prevScrollBtn = document.getElementById('filter-scroll-prev');
+    const nextScrollBtn = document.getElementById('filter-scroll-next');
+    const updateFilterScrollHints = () => {
+        if (!filterPillsEl) return;
+        const maxScroll = filterPillsEl.scrollWidth - filterPillsEl.clientWidth;
+        if (prevScrollBtn) prevScrollBtn.classList.toggle('visible', filterPillsEl.scrollLeft > 8);
+        if (nextScrollBtn) nextScrollBtn.classList.toggle('visible', maxScroll > 8 && filterPillsEl.scrollLeft < maxScroll - 6);
+    };
+    window.updateFilterScrollHints = updateFilterScrollHints;
+    if (filterPillsEl) {
+        filterPillsEl.addEventListener('scroll', updateFilterScrollHints, { passive: true });
+        window.addEventListener('resize', updateFilterScrollHints);
+        if (prevScrollBtn) prevScrollBtn.addEventListener('click', () => filterPillsEl.scrollBy({ left: -140, behavior: 'smooth' }));
+        if (nextScrollBtn) nextScrollBtn.addEventListener('click', () => filterPillsEl.scrollBy({ left: 140, behavior: 'smooth' }));
+        requestAnimationFrame(updateFilterScrollHints);
+    }
+
     document.querySelectorAll('.pill').forEach(pill => {
         pill.addEventListener('click', () => {
+            const dropdown = document.getElementById('search-suggestions');
+            if (dropdown) dropdown.style.display = 'none';
             document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
             pill.classList.add('active');
             currentFilter = pill.dataset.filter || 'all';
@@ -6425,8 +6506,9 @@ function updateNotificationsBadgeAndFeed() {
                 const actionLinkHtml = noticeUrl
                     ? `<a class="btn-notice-link kind-${escapeUserHtml(linkMeta.kind)}" href="${escapeUserHtml(noticeUrl)}"${linkMeta.isInternal ? '' : ' target="_blank" rel="noopener noreferrer"'}>${escapeUserHtml(linkMeta.label)} ↗</a>`
                     : '';
+                const clearTarget = Number(n.reportCount || 0) >= 5 ? 3 : 2;
                 const clearBtn = isAuto
-                    ? `<button type="button" class="btn-pulse-clear" onclick="confirmNoticeClearFromUi(${Number(n.id)})">Ya está todo bien${Number(n.clearCount || 0) > 0 ? ` (${Number(n.clearCount)}/2)` : ''}</button>`
+                    ? `<button type="button" class="btn-pulse-clear" onclick="confirmNoticeClearFromUi(${Number(n.id)})">Ya está todo bien${Number(n.clearCount || 0) > 0 ? ` (${Number(n.clearCount)}/${clearTarget})` : ''}</button>`
                     : '';
                 const actionsHtml = (actionLinkHtml || clearBtn)
                     ? `<div class="live-notice-actions">${actionLinkHtml}${clearBtn}</div>`
@@ -6447,12 +6529,26 @@ function updateNotificationsBadgeAndFeed() {
     }
 
     if (incList) {
+        if (!incList.dataset.pulseBound) {
+            incList.dataset.pulseBound = '1';
+            incList.addEventListener('click', (e) => {
+                const btn = e.target.closest('button[data-pulse-action]');
+                if (!btn) return;
+                const key = btn.dataset.incidentKey || '';
+                if (!key) return;
+                if (btn.dataset.pulseAction === 'confirm-incident') {
+                    confirmIncidentMatchFromUi(key);
+                } else if (btn.dataset.pulseAction === 'clear-zone') {
+                    confirmZoneClearFromUi(key);
+                }
+            });
+        }
         const pendingIncidents = PulseState.incidents.filter((i) => !i.escalated);
         if (pendingIncidents.length === 0) {
             incList.innerHTML = '';
         } else {
             incList.innerHTML = pendingIncidents.map((inc) => {
-                const actionKey = inc.incidentKey || inc.zoneKey;
+                const actionKey = inc.incidentKey || inc.zoneKey || '';
                 const typeTag = inc.typeLabel ? `<span>${escapeUserHtml(inc.typeLabel)}</span> · ` : '';
                 return `
                 <div class="pulse-pending-item">
@@ -6461,8 +6557,8 @@ function updateNotificationsBadgeAndFeed() {
                         <span class="pulse-progress-pill">${Number(inc.distinctReporters)}/${Number(inc.threshold || 3)}</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                        <button type="button" class="pulse-mini-link" onclick="confirmIncidentMatchFromUi('${escapeUserHtml(actionKey)}')">+1 Yo igual</button>
-                        <button type="button" class="pulse-mini-link" onclick="confirmZoneClearFromUi('${escapeUserHtml(actionKey)}')">Ya está libre</button>
+                        <button type="button" class="pulse-mini-link" data-pulse-action="confirm-incident" data-incident-key="${escapeUserHtml(actionKey)}">+1 Yo igual</button>
+                        <button type="button" class="pulse-mini-link" data-pulse-action="clear-zone" data-incident-key="${escapeUserHtml(actionKey)}">Ya está libre</button>
                     </div>
                 </div>
             `;
@@ -6913,9 +7009,12 @@ function renderTouristGuidesList() {
         const title = isEnMode && g.titleEn ? g.titleEn : g.title;
         const badge = isEnMode && g.badgeEn ? g.badgeEn : g.badge;
         const tip = isEnMode && g.tipEn ? g.tipEn : g.tip;
+        const activeFare = fareMode === 'student'
+            ? (isEnMode ? '$3.50 MXN (Student)' : '$3.50 MXN (Est.)')
+            : g.fare;
         card.innerHTML = `
             <div class="guide-card-top">
-                <span class="guide-fare-pill">${escapeUserHtml(g.fare)}</span>
+                <span class="guide-fare-pill">${escapeUserHtml(activeFare)}</span>
                 <span class="guide-save-pill">${escapeUserHtml(badge)}</span>
             </div>
             <h4 class="guide-title">${escapeUserHtml(title)}</h4>

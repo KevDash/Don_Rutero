@@ -155,7 +155,29 @@ class PulseControllerIntegrationTest {
 
         mockMvc.perform(get("/api/pulse/live"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")]", hasSize(1)));
+                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")]", hasSize(1)))
+                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")].pinBanner", contains(false)));
+
+        // Un 4to reporte coincidente en la misma zona aumenta reportCount pero NO sobrescribe título/cuerpo ni activa pinBanner
+        mockMvc.perform(post("/api/pulse/incidents")
+                        .with(req -> { req.setRemoteAddr("10.0.1.4"); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "type", "bloqueo",
+                                "zoneKey", "malecon",
+                                "zoneLabel", "Av. Del Mar (Malecón)",
+                                "description", "Cierre frente al Acuario texto intruso",
+                                "latitude", 23.2279,
+                                "longitude", -106.4275
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.distinctReporters", is(4)));
+
+        mockMvc.perform(get("/api/pulse/live"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")].reportCount", contains(4)))
+                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")].body", contains(not(containsString("intruso")))))
+                .andExpect(jsonPath("$.activeNotices[?(@.id == " + noticeId + ")].pinBanner", contains(false)));
 
         // 4. Confirmación ciudadana de "Ya está todo bien": 1ra confirmación mantiene aviso; 2da lo quita
         mockMvc.perform(post("/api/pulse/notices/" + noticeId + "/clear")

@@ -384,12 +384,13 @@ public class CommunityPulseService {
                 if (bucket.noticeId == null) {
                     bucket.noticeId = findMatchingAutoNoticeId(bucket.zoneKey, bucket.type, bucket.typeLabel);
                 }
-                String title = buildAutoNoticeTitle(bucket.type, bucket.typeLabel, bucket.zoneLabel);
-                String body = buildAutoNoticeBody(distinctReporters, bucket.latestNote);
                 String severity = DANGER_TYPES.contains(bucket.type) ? "danger" : "warning";
-                boolean pinBanner = true;
+                // No fijar el banner global automáticamente desde reportes sin moderación admin
+                boolean pinBanner = false;
 
                 if (bucket.noticeId == null) {
+                    String title = buildAutoNoticeTitle(bucket.type, bucket.typeLabel, bucket.zoneLabel);
+                    String body = buildAutoNoticeBody(distinctReporters, bucket.latestNote);
                     bucket.noticeId = insertNotice(
                             bucket.zoneKey, bucket.zoneLabel, null, title, body, severity,
                             "auto_comunidad", distinctReporters, bucket.clearConfirmers.size(),
@@ -400,13 +401,12 @@ public class CommunityPulseService {
                 } else {
                     jdbcTemplate.update("""
                         UPDATE service_notices
-                        SET title = ?, body = ?, severity = ?, report_count = ?, pin_banner = ?,
-                            latitude = COALESCE(?, latitude), longitude = COALESCE(?, longitude),
-                            updated_at_ms = ?, expires_at_ms = ?
+                        SET report_count = GREATEST(report_count, ?),
+                            updated_at_ms = ?,
+                            expires_at_ms = ?
                         WHERE id = ?
                         """,
-                            title, body, severity, distinctReporters, pinBanner,
-                            bucket.latitude, bucket.longitude, now, now + DEFAULT_AUTO_NOTICE_TTL_MS, bucket.noticeId
+                            distinctReporters, now, now + DEFAULT_AUTO_NOTICE_TTL_MS, bucket.noticeId
                     );
                 }
                 bucket.escalated = true;
@@ -445,6 +445,7 @@ public class CommunityPulseService {
         long now = System.currentTimeMillis();
 
         int maxClearCount = 0;
+        int effectiveThreshold = COMMUNITY_CLEAR_THRESHOLD;
         boolean cleared = isAdmin;
         List<String> keysToRemove = new ArrayList<>();
         Set<Long> clearedNoticeIds = new LinkedHashSet<>();
@@ -453,9 +454,10 @@ public class CommunityPulseService {
         if (exactBucket != null) {
             synchronized (exactBucket) {
                 exactBucket.prune(now);
+                effectiveThreshold = Math.max(effectiveThreshold, exactBucket.reporters.size() >= 5 ? 3 : COMMUNITY_CLEAR_THRESHOLD);
                 exactBucket.clearConfirmers.put(reporter, now);
                 maxClearCount = Math.max(maxClearCount, exactBucket.clearConfirmers.size());
-                if (isAdmin || exactBucket.clearConfirmers.size() >= COMMUNITY_CLEAR_THRESHOLD) {
+                if (isAdmin || exactBucket.clearConfirmers.size() >= effectiveThreshold) {
                     cleared = true;
                     keysToRemove.add(rawTrimmed);
                     if (exactBucket.noticeId != null) {
@@ -475,9 +477,11 @@ public class CommunityPulseService {
                 if (!bucket.zoneKey.equals(zoneKey)) continue;
                 synchronized (bucket) {
                     bucket.prune(now);
+                    int bucketThreshold = bucket.reporters.size() >= 5 ? 3 : COMMUNITY_CLEAR_THRESHOLD;
+                    effectiveThreshold = Math.max(effectiveThreshold, bucketThreshold);
                     bucket.clearConfirmers.put(reporter, now);
                     maxClearCount = Math.max(maxClearCount, bucket.clearConfirmers.size());
-                    if (isAdmin || bucket.clearConfirmers.size() >= COMMUNITY_CLEAR_THRESHOLD) {
+                    if (isAdmin || bucket.clearConfirmers.size() >= bucketThreshold) {
                         cleared = true;
                         keysToRemove.add(entry.getKey());
                         if (bucket.noticeId != null) {
@@ -490,7 +494,7 @@ public class CommunityPulseService {
             if (!cleared && maxClearCount == 0) {
                 Long activeNoticeId = findActiveAutoNoticeId(zoneKey);
                 if (activeNoticeId != null) {
-                    return confirmNoticeClear(activeNoticeId, reporter, false);
+                    return confirmNoticeClear(activeNoticeId, reporter, isAdmin);
                 }
             }
         }
@@ -527,10 +531,10 @@ public class CommunityPulseService {
                 "zoneKey", zoneKey,
                 "cleared", cleared,
                 "clearCount", maxClearCount,
-                "clearThreshold", COMMUNITY_CLEAR_THRESHOLD,
+                "clearThreshold", effectiveThreshold,
                 "message", cleared
                         ? "¡Gracias! Zona reportada libre y notificación retirada de Don Rutero."
-                        : "Confirmación registrada (" + maxClearCount + "/" + COMMUNITY_CLEAR_THRESHOLD + "). Con otra confirmación ciudadana se quita la alerta."
+                        : "Confirmación registrada (" + maxClearCount + "/" + effectiveThreshold + "). Con más confirmaciones ciudadanas se quita la alerta."
         );
     }
 
@@ -587,8 +591,17 @@ public class CommunityPulseService {
                     "message", "Este es un aviso oficial del administrador; solo el equipo Don Rutero puede retirarlo."
             );
         }
+        if (!Boolean.TRUE.equals(row.get("active"))) {
+            return Map.of(
+                    "found", true,
+                    "cleared", false,
+                    "message", "Esta alerta ya fue retirada."
+            );
+        }
 
         String reporter = sanitizeText(reporterKey, 80, "anon");
+        int reportCount = row.get("reportCount") instanceof Number rn ? Math.max(0, rn.intValue()) : 0;
+        int effectiveThreshold = reportCount >= 5 ? 3 : COMMUNITY_CLEAR_THRESHOLD;
         int persistedClearCount = row.get("clearCount") instanceof Number n ? Math.max(0, n.intValue()) : 0;
         Set<String> confirmers = noticeClearConfirmers.computeIfAbsent(noticeId, k -> {
             Set<String> seeded = ConcurrentHashMap.newKeySet();
@@ -599,7 +612,7 @@ public class CommunityPulseService {
         });
         confirmers.add(reporter);
         int clearCount = confirmers.size();
-        boolean cleared = isAdmin || clearCount >= COMMUNITY_CLEAR_THRESHOLD;
+        boolean cleared = isAdmin || clearCount >= effectiveThreshold;
         long now = System.currentTimeMillis();
 
         if (cleared) {
@@ -620,10 +633,10 @@ public class CommunityPulseService {
                 "found", true,
                 "cleared", cleared,
                 "clearCount", clearCount,
-                "clearThreshold", COMMUNITY_CLEAR_THRESHOLD,
+                "clearThreshold", effectiveThreshold,
                 "message", cleared
                         ? "¡Todo en orden! La alerta se retiró de Notificaciones."
-                        : "Confirmación registrada (" + clearCount + "/" + COMMUNITY_CLEAR_THRESHOLD + "). Con una más se retira la alerta."
+                        : "Confirmación registrada (" + clearCount + "/" + effectiveThreshold + "). Con otra confirmación se retira la alerta."
         );
     }
 

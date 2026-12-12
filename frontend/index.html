@@ -188,7 +188,7 @@
                     <!-- 1. Buscador arriba (Mejor UX) -->
                     <div class="search-container">
                         <img src="assets/icons/ui_buscar.svg" alt="" class="search-icon-svg">
-                        <input type="text" id="search-input" class="search-input" placeholder="Buscar por nombre, colonia, destino..." data-i18n-placeholder="search_placeholder" autocomplete="off" style="padding-right: 36px;">
+                        <input type="text" id="search-input" class="search-input" placeholder="Buscar ruta, colonia o lugar..." data-i18n-placeholder="search_placeholder" autocomplete="off" style="padding-right: 36px;">
                         <button id="btn-clear-search" type="button" class="input-clear-btn" title="Limpiar búsqueda" style="display: none;">&times;</button>
                         <div id="search-suggestions" class="search-suggestions-dropdown"></div>
                     </div>
@@ -222,14 +222,18 @@
                         <div id="compare-selected-chips" class="compare-selected-chips"></div>
                     </div>
 
-                    <!-- 3. Filtros Rápidos (una sola línea con scroll horizontal suave) -->
-                    <div class="filter-pills">
-                        <button class="pill active" data-filter="all" data-i18n="pill_all">Todas</button>
-                        <button class="pill" data-filter="favoritas"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span data-i18n="pill_fav">Favoritas</span></button>
-                        <button class="pill" data-filter="turistico"><img src="assets/icons/ui_turistico.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_tourist">Turístico</span></button>
-                        <button class="pill" data-filter="guias" data-i18n="pill_guides">Guías</button>
-                        <button class="pill" data-filter="centro"><img src="assets/icons/ui_centro.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_downtown">Centro</span></button>
-                        <button class="pill" data-filter="frecuente"><img src="assets/icons/ui_frecuente.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_frequent">Frecuentes</span></button>
+                    <!-- 3. Filtros Rápidos (una sola línea con scroll horizontal suave e indicador) -->
+                    <div class="filter-pills-wrap" id="filter-pills-wrap">
+                        <button type="button" class="filter-scroll-btn is-prev" id="filter-scroll-prev" aria-label="Desplazar filtros a la izquierda">&lsaquo;</button>
+                        <div class="filter-pills" id="filter-pills-list">
+                            <button class="pill active" data-filter="all" data-i18n="pill_all">Todas</button>
+                            <button class="pill" data-filter="favoritas"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg><span data-i18n="pill_fav">Favoritas</span></button>
+                            <button class="pill" data-filter="turistico"><img src="assets/icons/ui_turistico.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_tourist">Turístico</span></button>
+                            <button class="pill" data-filter="guias" data-i18n="pill_guides">Guías</button>
+                            <button class="pill" data-filter="centro"><img src="assets/icons/ui_centro.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_downtown">Centro</span></button>
+                            <button class="pill" data-filter="frecuente"><img src="assets/icons/ui_frecuente.svg" alt="" class="pill-icon-svg"> <span data-i18n="pill_frequent">Frecuentes</span></button>
+                        </div>
+                        <button type="button" class="filter-scroll-btn is-next" id="filter-scroll-next" aria-label="Ver más filtros">&rsaquo;</button>
                     </div>
 
                     <!-- Lista de Rutas -->

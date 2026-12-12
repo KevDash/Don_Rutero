@@ -1,5 +1,6 @@
 package com.rutabus.config;
 
+import com.rutabus.security.JsonBodySizeLimitFilter;
 import com.rutabus.security.JwtAuthenticationFilter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -28,10 +30,14 @@ import java.util.stream.Collectors;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
     @Autowired
     private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Autowired
+    private JsonBodySizeLimitFilter jsonBodySizeLimitFilter;
 
     @Value("${app.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
     private String allowedOriginsRaw;
@@ -55,6 +61,7 @@ public class SecurityConfig {
             .headers(headers -> {
                 headers.contentTypeOptions(Customizer.withDefaults());
                 headers.frameOptions(frame -> frame.deny());
+                headers.httpStrictTransportSecurity(Customizer.withDefaults());
                 headers.referrerPolicy(ref -> ref.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));
                 headers.addHeaderWriter(new StaticHeadersWriter("Permissions-Policy", "geolocation=(self), camera=(), microphone=()"));
                 headers.contentSecurityPolicy(csp -> csp.policyDirectives(
@@ -84,7 +91,8 @@ public class SecurityConfig {
                 .anyRequest().authenticated()
             );
 
-        // Añadir el filtro JWT
+        // Añadir filtro de límite de tamaño JSON y filtro JWT
+        http.addFilterBefore(jsonBodySizeLimitFilter, UsernamePasswordAuthenticationFilter.class);
         http.addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

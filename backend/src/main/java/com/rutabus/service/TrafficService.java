@@ -249,7 +249,7 @@ public class TrafficService {
                 return resp.body();
             }
         } catch (Exception e) {
-            log.warn("TomTom tile fetch fallback ({}/{}/{}): {}", z, x, y, e.getMessage());
+            log.warn("TomTom tile fetch fallback ({}/{}/{}): {} - {}", z, x, y, e.getClass().getSimpleName(), redactApiKey(e.getMessage()));
         }
         return cached != null ? cached.bytes() : null;
     }
@@ -394,12 +394,16 @@ public class TrafficService {
                         }
                     }
                 } catch (Exception e) {
-                    log.debug("TomTom flow segment omitido para {}: {}", c.id(), e.getMessage());
+                    log.debug("TomTom flow segment omitido para {}: {} - {}", c.id(), e.getClass().getSimpleName(), redactApiKey(e.getMessage()));
                 }
             }
         } finally {
             tomtomRefreshInFlight.set(false);
         }
+    }
+
+    private static String redactApiKey(String msg) {
+        return msg == null ? "" : msg.replaceAll("([?&]key=)[^&\\s]+", "$1***");
     }
 
     /**

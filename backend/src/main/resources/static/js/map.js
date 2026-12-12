@@ -688,7 +688,7 @@ function getCachedPhysicalStopIcon(config) {
     if (!icon) {
         icon = L.divIcon({
             className: 'physical-stop-marker',
-            html: `<div style="background-color: ${config.bgColor}; border: 2px solid #ffffff; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+            html: `<div style="background-color: ${safeMapColor(config.bgColor)}; border: 2px solid #ffffff; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
                      ${renderStopCategorySvg(config.iconKey, 12)}
                    </div>`,
             iconSize: [22, 22],
@@ -841,14 +841,27 @@ function renderPulseMarkers(pulseData) {
         const badgeText = confirmed
             ? `Confirmado (${inc.distinctReporters} reportes)`
             : `En verificación (${inc.distinctReporters}/${inc.threshold || 3})`;
-        const m = L.marker([inc.latitude, inc.longitude], { icon, zIndexOffset: 1200 }).bindPopup(`
-            <div style="font-family:inherit;min-width:190px;">
-                <span style="display:inline-block;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:${meta.color}18;color:${meta.color};margin-bottom:4px;">${escapeMapHtml(badgeText)}</span>
+        const m = L.marker([inc.latitude, inc.longitude], { icon, zIndexOffset: 1200 }).bindPopup(() => {
+            const safePinColor = safeMapColor(meta.color, '#DC2626');
+            const wrapper = document.createElement('div');
+            wrapper.style.cssText = 'font-family:inherit;min-width:190px;';
+            wrapper.innerHTML = `
+                <span style="display:inline-block;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:${safePinColor}18;color:${safePinColor};margin-bottom:4px;">${escapeMapHtml(badgeText)}</span>
                 <h4 style="margin:0 0 4px 0;font-size:0.9rem;color:#0F172A;">${escapeMapHtml(meta.label)} · ${escapeMapHtml(inc.zoneLabel || '')}</h4>
                 <p style="margin:0 0 8px 0;font-size:0.78rem;color:#475569;">${escapeMapHtml(inc.description || '')}</p>
-                <button type="button" onclick="confirmZoneClearFromUi('${escapeMapHtml(clearKey)}')" style="width:100%;padding:6px 8px;border:1px solid #10B981;background:#ECFDF5;color:#047857;border-radius:6px;font-weight:700;font-size:0.76rem;cursor:pointer;">Ya está todo bien</button>
-            </div>
-        `);
+            `;
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.textContent = 'Ya está todo bien';
+            clearBtn.style.cssText = 'width:100%;padding:6px 8px;border:1px solid #10B981;background:#ECFDF5;color:#047857;border-radius:6px;font-weight:700;font-size:0.76rem;cursor:pointer;';
+            clearBtn.addEventListener('click', () => {
+                if (typeof confirmZoneClearFromUi === 'function') {
+                    confirmZoneClearFromUi(clearKey);
+                }
+            });
+            wrapper.appendChild(clearBtn);
+            return wrapper;
+        });
         pulseIncidentGroup.addLayer(m);
     });
 
