@@ -4456,3 +4456,30 @@ body:has(.sidebar.collapsed) .city-live-banner {
     line-height: 1.5;
     color: var(--text-secondary);
 }
+.trip-alight-loop-hint {
+    margin-top: 5px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #EFF6FF;
+    border: 1px solid #BFDBFE;
+    color: #1E3A8A;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+.trip-alight-switch-btn {
+    border: 1px solid #93C5FD;
+    background: #FFFFFF;
+    color: #1D4ED8;
+    font-size: 0.69rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+}
+.trip-alight-switch-btn:hover {
+    background: #DBEAFE;
+}

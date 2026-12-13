@@ -1202,13 +1202,38 @@ function findNextDownstreamStop(route, boardInfo) {
     return bestName;
 }
 
-function getBoardingDirectionInfo(route, boardInfo, userLat, userLng, allCandidates = []) {
+function computeCurbSideMetrics(route, ptInfo, targetLat, targetLng, maxSideDist = 160) {
     const coords = route && route.coordinatesList;
-    const vec = getRouteDirectionVector(coords, boardInfo.segIdx, boardInfo.lat);
+    if (!ptInfo || ptInfo.segIdx == null || ptInfo.segIdx < 0) return null;
+    const vec = getRouteDirectionVector(coords, ptInfo.segIdx, ptInfo.lat);
     if (!vec) return null;
 
     const compass = getCompassDirection(vec.vx, vec.vy);
     const angleDeg = Math.atan2(vec.vx, vec.vy) * (180 / Math.PI);
+    const cosLat = Math.cos(ptInfo.lat * Math.PI / 180);
+    const ux = (targetLng - ptInfo.lng) * 111320 * cosLat;
+    const uy = (targetLat - ptInfo.lat) * 110540;
+    const uLen = Math.hypot(ux, uy);
+    const rightX = vec.vy;
+    const rightY = -vec.vx;
+    const sideDot = uLen > 0 ? (ux * rightX + uy * rightY) / uLen : 0;
+
+    return {
+        coords,
+        vec,
+        compass,
+        angleDeg,
+        uLen,
+        sideDot,
+        withinSideRange: uLen >= 10 && uLen <= maxSideDist
+    };
+}
+
+function getBoardingDirectionInfo(route, boardInfo, userLat, userLng, allCandidates = []) {
+    const curb = computeCurbSideMetrics(route, boardInfo, userLat, userLng, 160);
+    if (!curb) return null;
+
+    const { coords, vec, compass, angleDeg, withinSideRange, sideDot } = curb;
     const nextStop = findNextDownstreamStop(route, boardInfo);
 
     // Verificar si la ruta pasa en sentido contrario cerca del origen (ej. camellón / doble sentido)
@@ -1223,26 +1248,68 @@ function getBoardingDirectionInfo(route, boardInfo, userLat, userLng, allCandida
         }
     }
 
-    // Producto punto con la acera derecha del camión (en México las puertas abren hacia la derecha)
-    const cosLat = Math.cos(boardInfo.lat * Math.PI / 180);
-    const ux = (userLng - boardInfo.lng) * 111320 * cosLat;
-    const uy = (userLat - boardInfo.lat) * 110540;
-    const uLen = Math.hypot(ux, uy);
-    const rightX = vec.vy;
-    const rightY = -vec.vx;
-    const sideDot = uLen > 0 ? (ux * rightX + uy * rightY) / uLen : 0;
-
     let crossAction = 'check'; // 'cross' | 'same' | 'check'
     let crossLabel = 'Sigue las flechas del mapa';
-    if (oppositeCloser || (uLen >= 10 && uLen <= 160 && sideDot <= -0.35)) {
+    if (oppositeCloser || (withinSideRange && sideDot <= -0.35)) {
         crossAction = 'cross';
         crossLabel = 'Cruza al otro lado de la calle';
-    } else if (uLen >= 10 && uLen <= 160 && sideDot >= 0.35) {
+    } else if (withinSideRange && sideDot >= 0.35) {
         crossAction = 'same';
         crossLabel = 'De tu lado de la acera';
     }
 
     return { compass, angleDeg, nextStop, crossAction, crossLabel };
+}
+
+function getAlightingDirectionInfo(route, destInfo, destLat, destLng) {
+    if (destLat == null || destLng == null) return null;
+    const curb = computeCurbSideMetrics(route, destInfo, destLat, destLng, 350);
+    if (!curb) return null;
+
+    const { compass, angleDeg, withinSideRange, sideDot } = curb;
+    let crossAction = null; // 'cross' | 'same' | null
+    let crossLabel = '';
+    if (withinSideRange && sideDot <= -0.35) {
+        crossAction = 'cross';
+        crossLabel = 'Al bajar cruza al otro lado';
+    } else if (withinSideRange && sideDot >= 0.35) {
+        crossAction = 'same';
+        crossLabel = 'Te deja del mismo lado (sin cruzar)';
+    }
+    return { compass, angleDeg, crossAction, crossLabel };
+}
+
+function formatAlightingGuidanceHtml(opt) {
+    if (!opt) return '';
+    const alightDir = opt.alightDirInfo;
+    let pillHtml = '';
+    if (alightDir && (alightDir.crossAction === 'cross' || alightDir.crossAction === 'same')) {
+        const isCross = alightDir.crossAction === 'cross';
+        const pillStyle = isCross
+            ? 'background:rgba(217,119,6,0.14); color:#B45309; border:1px solid rgba(217,119,6,0.35);'
+            : 'background:#ECFDF5; color:#047857; border:1px solid #A7F3D0;';
+        const text = isCross
+            ? tUi('alight_cross', null, alightDir.crossLabel)
+            : tUi('alight_same', null, alightDir.crossLabel);
+        pillHtml = `<span style="display:inline-block; align-self:flex-start; font-size:0.69rem; font-weight:700; padding:2px 7px; border-radius:9999px; ${pillStyle}">${escapeUserHtml(text)}</span>`;
+    }
+
+    let loopHintHtml = '';
+    if (opt.isCloserWalkVariant) {
+        loopHintHtml = `<span style="display:inline-block; align-self:flex-start; font-size:0.69rem; font-weight:700; padding:2px 7px; border-radius:9999px; background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE;">${escapeUserHtml(tUi('alight_closer_active', null, 'Bajada más cercana (siguiendo la vuelta)'))}</span>`;
+    } else if (opt.minWalkVariant) {
+        const closerDist = formatDistanceInfo(opt.minWalkVariant.destInfo.dist);
+        const extraMin = Math.max(1, Number(opt.minWalkVariant.extraBusMin || 1));
+        loopHintHtml = `
+            <div class="trip-alight-loop-hint">
+                <span>${escapeUserHtml(tUi('alight_closer_loop_hint', { d: closerDist, min: extraMin }))}</span>
+                <button type="button" class="trip-alight-switch-btn" onclick="event.stopPropagation(); setTripSortMode('walk')">${escapeUserHtml(tUi('alight_switch_less_walk', null, 'Ver en Menos caminata'))}</button>
+            </div>
+        `;
+    }
+
+    if (!pillHtml && !loopHintHtml) return '';
+    return `<div style="margin-top:4px; display:flex; flex-direction:column; gap:3px;">${pillHtml}${loopHintHtml}</div>`;
 }
 
 function formatBoardingGuidanceHtml(dirInfo) {
@@ -2844,6 +2911,7 @@ function widenTripWalkAndRetry() {
 }
 
 function setTripSortMode(mode) {
+    const wasExpanded = Boolean(document.querySelector('#trip-results-container .trip-card.active'));
     tripSortMode = (mode === 'walk' || mode === 'fastest') ? mode : 'recommended';
     document.querySelectorAll('.trip-sort-tab').forEach((tab) => {
         const isActive = tab.dataset.sortMode === tripSortMode;
@@ -2851,7 +2919,7 @@ function setTripSortMode(mode) {
         tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
     });
     if (Array.isArray(window._tripRawCandidates) && window._tripRawCandidates.length > 0) {
-        renderCalculatedTripResults();
+        renderCalculatedTripResults({ autoSelectFirst: wasExpanded });
     }
 }
 
@@ -3316,12 +3384,21 @@ function computeTripCandidatesSync(origin, destination, maxBoardWalk) {
                 segmentCoords: null,
                 pairCost: Infinity
             };
+            let minWalkPair = {
+                origInfo: m.origInfo,
+                destInfo: m.destInfo,
+                forwardDist: Infinity,
+                segmentCoords: null,
+                walkDist: Infinity,
+                walkScore: Infinity
+            };
 
             for (const oc of oCands) {
                 for (const dc of dCands) {
                     const loopInfo = getForwardLoopMetrics(coords, oc, dc);
+                    const walkDist = oc.dist + dc.dist;
                     const rideCost = isFinite(loopInfo.forwardDist) ? loopInfo.forwardDist * 0.28 : 999999;
-                    const cost = (oc.dist + dc.dist) * 2.2 + rideCost;
+                    const cost = walkDist * 2.2 + rideCost;
                     if (cost < bestPair.pairCost) {
                         bestPair = {
                             origInfo: oc,
@@ -3331,10 +3408,26 @@ function computeTripCandidatesSync(origin, destination, maxBoardWalk) {
                             pairCost: cost
                         };
                     }
+                    // Prioriza menor caminata sin aceptar rodeos absurdos de >10 km por ahorrar unos pocos metros al subir
+                    const walkScore = walkDist * 5.0 + rideCost;
+                    if (isFinite(loopInfo.forwardDist) && walkScore < minWalkPair.walkScore) {
+                        minWalkPair = {
+                            origInfo: oc,
+                            destInfo: dc,
+                            forwardDist: loopInfo.forwardDist,
+                            segmentCoords: loopInfo.segmentCoords,
+                            walkDist,
+                            walkScore
+                        };
+                    }
                 }
             }
 
             const totalWalk = bestPair.origInfo.dist + bestPair.destInfo.dist;
+            const hasCloserReturnAlt = isFinite(minWalkPair.forwardDist) &&
+                (totalWalk - minWalkPair.walkDist) >= 35 &&
+                (minWalkPair.destInfo.dist + 25) < bestPair.destInfo.dist;
+
             return {
                 routeId: m.route.id,
                 origInfo: bestPair.origInfo,
@@ -3343,6 +3436,13 @@ function computeTripCandidatesSync(origin, destination, maxBoardWalk) {
                 travelCoords: bestPair.segmentCoords,
                 onBusDist: bestPair.forwardDist,
                 totalWalk,
+                minWalkAlt: hasCloserReturnAlt ? {
+                    origInfo: minWalkPair.origInfo,
+                    destInfo: minWalkPair.destInfo,
+                    travelCoords: minWalkPair.segmentCoords,
+                    onBusDist: minWalkPair.forwardDist,
+                    totalWalk: minWalkPair.walkDist
+                } : null,
                 score: totalWalk + (isFinite(bestPair.forwardDist) ? bestPair.forwardDist * 0.08 : 50000)
             };
         })
@@ -3493,35 +3593,53 @@ async function computeTripCandidatesAsync(origin, destination, maxBoardWalk) {
     }
 }
 
-function enrichRawTripResults(rawPayload, origin) {
+function buildEnrichedDirectOption(route, legData, oCands, origin, destination, score, flags = {}) {
+    const onBusDist = Number.isFinite(legData.onBusDist) ? legData.onBusDist : Infinity;
+    const dirInfo = getBoardingDirectionInfo(route, legData.origInfo, origin.lat, origin.lng, oCands || []);
+    const alightDirInfo = destination
+        ? getAlightingDirectionInfo(route, legData.destInfo, destination.lat, destination.lng)
+        : null;
+    const trafficInfo = computeRouteTrafficMetrics(legData.travelCoords, onBusDist);
+    const estimatedMin = estimateTripMinutes(legData.totalWalk, onBusDist, 0, trafficInfo);
+
+    return {
+        type: 'direct',
+        routeA: route,
+        origInfo: legData.origInfo,
+        destInfo: legData.destInfo,
+        travelCoords: legData.travelCoords,
+        onBusDist,
+        totalWalk: legData.totalWalk,
+        estimatedMin,
+        trafficInfo,
+        dirInfo,
+        alightDirInfo,
+        boardLabel: findNearestStopLabel(route, legData.origInfo.lat, legData.origInfo.lng),
+        alightLabel: findNearestStopLabel(route, legData.destInfo.lat, legData.destInfo.lng),
+        normalPrice: getRouteNormalPrice(route),
+        studentPrice: getRouteStudentPrice(route),
+        totalPrice: getActiveRoutePrice(route),
+        score,
+        isCloserWalkVariant: Boolean(flags.isCloserWalkVariant),
+        extraBusMin: flags.extraBusMin || 0
+    };
+}
+
+function enrichRawTripResults(rawPayload, origin, destination) {
     const routeById = new Map(allRoutes.map(r => [Number(r.id), r]));
 
     const directOptions = (rawPayload.directCandidates || []).map(cand => {
         const route = routeById.get(Number(cand.routeId));
         if (!route) return null;
-        const onBusDist = Number.isFinite(cand.onBusDist) ? cand.onBusDist : Infinity;
-        const dirInfo = getBoardingDirectionInfo(route, cand.origInfo, origin.lat, origin.lng, cand.oCands || []);
-        const trafficInfo = computeRouteTrafficMetrics(cand.travelCoords, onBusDist);
-        const estimatedMin = estimateTripMinutes(cand.totalWalk, onBusDist, 0, trafficInfo);
-
-        return {
-            type: 'direct',
-            routeA: route,
-            origInfo: cand.origInfo,
-            destInfo: cand.destInfo,
-            travelCoords: cand.travelCoords,
-            onBusDist,
-            totalWalk: cand.totalWalk,
-            estimatedMin,
-            trafficInfo,
-            dirInfo,
-            boardLabel: findNearestStopLabel(route, cand.origInfo.lat, cand.origInfo.lng),
-            alightLabel: findNearestStopLabel(route, cand.destInfo.lat, cand.destInfo.lng),
-            normalPrice: getRouteNormalPrice(route),
-            studentPrice: getRouteStudentPrice(route),
-            totalPrice: getActiveRoutePrice(route),
-            score: cand.score
-        };
+        const primaryOpt = buildEnrichedDirectOption(route, cand, cand.oCands, origin, destination, cand.score);
+        if (cand.minWalkAlt && cand.minWalkAlt.destInfo) {
+            const altVariant = buildEnrichedDirectOption(route, cand.minWalkAlt, cand.oCands, origin, destination, cand.score, {
+                isCloserWalkVariant: true
+            });
+            altVariant.extraBusMin = Math.max(1, (altVariant.estimatedMin || 0) - (primaryOpt.estimatedMin || 0));
+            primaryOpt.minWalkVariant = altVariant;
+        }
+        return primaryOpt;
     }).filter(Boolean);
 
     const transferOptions = (rawPayload.transferCandidates || []).map(cand => {
@@ -3536,6 +3654,9 @@ function enrichRawTripResults(rawPayload, origin) {
             findNearestStopLabel(routeB, transfer.midLat, transfer.midLng);
         const dirInfoA = getBoardingDirectionInfo(routeA, cand.origInfo, origin.lat, origin.lng, cand.oCandsA || []);
         const dirInfoB = getBoardingDirectionInfo(routeB, cand.transferPtB, transfer.latA, transfer.lngA, []);
+        const alightDirInfo = destination
+            ? getAlightingDirectionInfo(routeB, cand.destInfo, destination.lat, destination.lng)
+            : null;
         const combinedLegCoords = [...(cand.travelCoordsA || []), ...(cand.travelCoordsB || [])];
         const trafficInfo = computeRouteTrafficMetrics(combinedLegCoords, onBusDist);
         const estimatedMin = estimateTripMinutes(cand.totalWalk, onBusDist > 0 ? onBusDist : Infinity, 1, trafficInfo);
@@ -3554,6 +3675,7 @@ function enrichRawTripResults(rawPayload, origin) {
             trafficInfo,
             dirInfo: dirInfoA,
             dirInfoB,
+            alightDirInfo,
             transfer,
             boardLabel: findNearestStopLabel(routeA, cand.origInfo.lat, cand.origInfo.lng),
             transferLabel,
@@ -3608,7 +3730,7 @@ async function calculateTripRoute(options = {}) {
     const rawPayload = await computeTripCandidatesAsync(originSnap, destSnap, maxWalkSnap);
     if (reqSeq !== _latestTripCalcSeq) return;
 
-    const enriched = enrichRawTripResults(rawPayload, originSnap);
+    const enriched = enrichRawTripResults(rawPayload, originSnap, destSnap);
     window._tripRawCandidates = enriched.candidates;
     window._tripMeta = enriched.meta;
     renderCalculatedTripResults({ autoSelectFirst: Boolean(options.autoSelectFirst) });
@@ -3643,7 +3765,10 @@ function renderCalculatedTripResults(options = {}) {
     const meta = window._tripMeta || { directWalkDist: Infinity, routeMetrics: [], maxWalk: tripMaxWalkMeters || 1000 };
     const sortTabs = document.getElementById('trip-sort-tabs');
 
-    const sorted = getSortedTripOptions(candidates, tripSortMode).slice(0, 4);
+    const effectiveCandidates = (tripSortMode === 'walk')
+        ? candidates.map(opt => (opt && opt.minWalkVariant) ? opt.minWalkVariant : opt)
+        : candidates;
+    const sorted = getSortedTripOptions(effectiveCandidates, tripSortMode).slice(0, 4);
     window._tripComputedOptions = sorted;
     const isVeryShortWalk = isFinite(meta.directWalkDist) && meta.directWalkDist <= 120;
     const hideBusesForWalk = isVeryShortWalk && !window._forceShowBusOnShortTrip;
@@ -3753,6 +3878,7 @@ function renderCalculatedTripResults(options = {}) {
                                 <div>
                                     <div><strong style="color: var(--danger);">${escapeUserHtml(tUi('trip_alight'))}</strong> ${alightPlace}</div>
                                     <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_dest', { d: formatDistanceInfo(opt.destInfo.dist) }))}</div>
+                                    ${formatAlightingGuidanceHtml(opt)}
                                 </div>
                             </div>
                         </div>
@@ -3822,6 +3948,7 @@ function renderCalculatedTripResults(options = {}) {
                                 <div>
                                     <div><strong style="color: var(--danger);">${escapeUserHtml(tUi('trip_step3_alight'))}</strong> ${alightPlace}</div>
                                     <div style="color: var(--text-muted); font-size: 0.74rem;">${escapeUserHtml(tUi('trip_from_dest', { d: formatDistanceInfo(opt.destInfo.dist) }))}</div>
+                                    ${formatAlightingGuidanceHtml(opt)}
                                 </div>
                             </div>
                         </div>
@@ -3927,6 +4054,42 @@ function addTripBoardMarker(lat, lng, dirInfo, routeName) {
           direction: 'top',
           className: 'rutero-map-label',
           offset: [0, -10]
+      });
+    activeMarkers.push(marker);
+    return marker;
+}
+
+function addTripAlightMarker(lat, lng, alightDirInfo, routeName) {
+    const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+    const isCross = Boolean(alightDirInfo && alightDirInfo.crossAction === 'cross');
+    const isSame = Boolean(alightDirInfo && alightDirInfo.crossAction === 'same');
+    const bg = isCross ? '#D97706' : '#DC2626';
+    const badgeTag = isCross
+        ? `<span style="margin-left:5px;background:#FFFBEB;color:#B45309;border:1px solid #F59E0B;border-radius:5px;padding:1px 6px;font-size:0.68rem;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.18);">${isEn ? 'Cross' : 'Cruza'}</span>`
+        : '';
+    const subMsg = isCross
+        ? tUi('alight_cross', null, 'Al bajar cruza al otro lado')
+        : (isSame ? tUi('alight_same', null, 'Te deja del mismo lado (sin cruzar)') : (isEn ? 'Get off here' : 'Punto de bajada'));
+    const tipMsg = isCross
+        ? (isEn ? 'Get off · Cross street' : 'Baja · Cruza al otro lado')
+        : (isSame ? (isEn ? 'Get off · Same side' : 'Baja · Mismo lado') : (isEn ? 'Get off here' : 'Baja aquí'));
+    const marker = L.marker([lat, lng], {
+        zIndexOffset: 1125,
+        icon: L.divIcon({
+            className: 'custom-board-node',
+            html: `<div style="display:inline-flex;align-items:center;">
+                     <div style="width:18px;height:18px;border-radius:50%;background:${bg};border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(15,23,42,0.35);flex-shrink:0;"></div>
+                     ${badgeTag}
+                   </div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9]
+        })
+    }).addTo(mapInstance)
+      .bindPopup(`<div style="font-family:inherit;font-size:0.82rem;"><b>${escapeUserHtml(subMsg)}</b><br>${escapeUserHtml(routeName || '')}</div>`)
+      .bindTooltip(tipMsg, {
+          direction: 'top',
+          className: 'rutero-map-label',
+          offset: [0, -8]
       });
     activeMarkers.push(marker);
     return marker;
@@ -4053,6 +4216,10 @@ function viewTripOptionOnMap(opt) {
 
     if (opt.dirInfo && calculateDistanceMeters(selectedOrigin.lat, selectedOrigin.lng, opt.origInfo.lat, opt.origInfo.lng) >= 8) {
         addTripBoardMarker(opt.origInfo.lat, opt.origInfo.lng, opt.dirInfo, opt.routeA.name);
+    }
+    if (calculateDistanceMeters(opt.destInfo.lat, opt.destInfo.lng, selectedDestination.lat, selectedDestination.lng) >= 12) {
+        const alightRoute = opt.type === 'transfer' ? opt.routeB : opt.routeA;
+        addTripAlightMarker(opt.destInfo.lat, opt.destInfo.lng, opt.alightDirInfo, alightRoute ? alightRoute.name : '');
     }
 
     if (opt.type === 'transfer' && opt.transfer) {

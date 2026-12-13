@@ -254,12 +254,21 @@ function computeTripGraph(origLat, origLng, destLat, destLng, maxBoardWalk) {
                 segmentCoords: null,
                 pairCost: Infinity
             };
+            let minWalkPair = {
+                origInfo: m.origInfo,
+                destInfo: m.destInfo,
+                forwardDist: Infinity,
+                segmentCoords: null,
+                walkDist: Infinity,
+                walkScore: Infinity
+            };
 
             for (const oc of oCands) {
                 for (const dc of dCands) {
                     const loopInfo = getForwardLoopMetrics(coords, oc, dc);
+                    const walkDist = oc.dist + dc.dist;
                     const rideCost = isFinite(loopInfo.forwardDist) ? loopInfo.forwardDist * 0.28 : 999999;
-                    const cost = (oc.dist + dc.dist) * 2.2 + rideCost;
+                    const cost = walkDist * 2.2 + rideCost;
                     if (cost < bestPair.pairCost) {
                         bestPair = {
                             origInfo: oc,
@@ -269,10 +278,26 @@ function computeTripGraph(origLat, origLng, destLat, destLng, maxBoardWalk) {
                             pairCost: cost
                         };
                     }
+                    // Prioriza menor caminata sin aceptar rodeos absurdos de >10 km por ahorrar unos pocos metros al subir
+                    const walkScore = walkDist * 5.0 + rideCost;
+                    if (isFinite(loopInfo.forwardDist) && walkScore < minWalkPair.walkScore) {
+                        minWalkPair = {
+                            origInfo: oc,
+                            destInfo: dc,
+                            forwardDist: loopInfo.forwardDist,
+                            segmentCoords: loopInfo.segmentCoords,
+                            walkDist,
+                            walkScore
+                        };
+                    }
                 }
             }
 
             const totalWalk = bestPair.origInfo.dist + bestPair.destInfo.dist;
+            const hasCloserReturnAlt = isFinite(minWalkPair.forwardDist) &&
+                (totalWalk - minWalkPair.walkDist) >= 35 &&
+                (minWalkPair.destInfo.dist + 25) < bestPair.destInfo.dist;
+
             return {
                 routeId: m.route.id,
                 origInfo: bestPair.origInfo,
@@ -281,6 +306,13 @@ function computeTripGraph(origLat, origLng, destLat, destLng, maxBoardWalk) {
                 travelCoords: bestPair.segmentCoords,
                 onBusDist: bestPair.forwardDist,
                 totalWalk,
+                minWalkAlt: hasCloserReturnAlt ? {
+                    origInfo: minWalkPair.origInfo,
+                    destInfo: minWalkPair.destInfo,
+                    travelCoords: minWalkPair.segmentCoords,
+                    onBusDist: minWalkPair.forwardDist,
+                    totalWalk: minWalkPair.walkDist
+                } : null,
                 score: totalWalk + (isFinite(bestPair.forwardDist) ? bestPair.forwardDist * 0.08 : 50000)
             };
         })
