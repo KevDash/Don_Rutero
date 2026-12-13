@@ -816,6 +816,74 @@ public class CommunityPulseService {
         return out;
     }
 
+    /**
+     * Resumen ligero de incidentes y avisos viales geolocalizados para ajustar tráfico en vivo y ETA.
+     */
+    public List<Map<String, Object>> getActiveDisruptionsForTraffic() {
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> disruptions = new ArrayList<>();
+        Set<String> seenCoords = new HashSet<>();
+
+        for (IncidentBucket bucket : activeIncidents.values()) {
+            synchronized (bucket) {
+                bucket.prune(now);
+                if (bucket.reporters.size() < 2 || bucket.latitude == null || bucket.longitude == null) {
+                    continue;
+                }
+                if (!ROAD_DISRUPTION_TYPES.contains(bucket.type)) {
+                    continue;
+                }
+                String sev = DANGER_TYPES.contains(bucket.type) ? "danger" : "warning";
+                String coordKey = String.format(Locale.ROOT, "%.4f,%.4f", bucket.latitude, bucket.longitude);
+                seenCoords.add(coordKey);
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("type", bucket.type);
+                item.put("severity", sev);
+                item.put("title", bucket.typeLabel != null ? bucket.typeLabel : defaultTypeLabel(bucket.type));
+                item.put("zoneLabel", bucket.zoneLabel != null ? bucket.zoneLabel : "Mazatlán");
+                item.put("latitude", bucket.latitude);
+                item.put("longitude", bucket.longitude);
+                item.put("source", "pulso_comunidad");
+                disruptions.add(item);
+            }
+        }
+
+        try {
+            expireOldNotices(now);
+            List<Map<String, Object>> rows = jdbcTemplate.query("""
+                SELECT title, zone_label, severity, latitude, longitude
+                FROM service_notices
+                WHERE active = TRUE
+                  AND latitude IS NOT NULL
+                  AND longitude IS NOT NULL
+                  AND severity IN ('danger', 'warning')
+                ORDER BY updated_at_ms DESC
+                LIMIT 20
+                """, (rs, rowNum) -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("type", "aviso");
+                m.put("severity", rs.getString("severity"));
+                m.put("title", rs.getString("title"));
+                m.put("zoneLabel", rs.getString("zone_label"));
+                m.put("latitude", rs.getDouble("latitude"));
+                m.put("longitude", rs.getDouble("longitude"));
+                m.put("source", "pulso_comunidad");
+                return m;
+            });
+            for (Map<String, Object> row : rows) {
+                double lat = ((Number) row.get("latitude")).doubleValue();
+                double lng = ((Number) row.get("longitude")).doubleValue();
+                String coordKey = String.format(Locale.ROOT, "%.4f,%.4f", lat, lng);
+                if (seenCoords.add(coordKey)) {
+                    disruptions.add(row);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("No se pudieron leer avisos viales para tráfico: {}", e.getMessage());
+        }
+        return disruptions;
+    }
+
     private void expireOldNotices(long now) {
         try {
             jdbcTemplate.update(

@@ -57,8 +57,9 @@ public class TrafficController {
             return ResponseEntity.badRequest().body(Map.of("error", "Datos de telemetría incompletos."));
         }
 
+        Double accuracy = (body.get("accuracy") instanceof Number accN) ? accN.doubleValue() : null;
         boolean accepted = trafficService.recordTelemetryPing(
-                latN.doubleValue(), lngN.doubleValue(), spdN.doubleValue()
+                latN.doubleValue(), lngN.doubleValue(), spdN.doubleValue(), accuracy
         );
         if (!accepted) {
             return ResponseEntity.badRequest().body(Map.of("error", "Lectura fuera de Mazatlán o velocidad inválida."));
@@ -68,7 +69,7 @@ public class TrafficController {
 
     @GetMapping("/tiles/{z}/{x}/{y}.png")
     public ResponseEntity<byte[]> getTrafficTile(@PathVariable int z, @PathVariable int x, @PathVariable int y) {
-        if (!trafficService.isTomTomEnabled()) {
+        if (!trafficService.isTomTomTilesEnabled()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
         if (!trafficService.isTileInMazatlan(z, x, y)) {

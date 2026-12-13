@@ -1,6 +1,6 @@
 // Service Worker PWA (caché resiliente) + notificaciones persistentes de "Voy a bordo"
 
-const SHELL_CACHE = 'donrutero-shell-v1.2.5';
+const SHELL_CACHE = 'donrutero-shell-v1.2.6';
 const DATA_CACHE = 'donrutero-data-v1.2.2';
 
 const SHELL_ASSETS = [

@@ -254,10 +254,10 @@
     ]
   },
   {
-    "id": "buelna",
-    "name": "Av. Rafael Buelna",
-    "midLat": 23.2442,
-    "midLng": -106.4345,
+    "id": "buelna_costa",
+    "name": "Av. Rafael Buelna (Zona Dorada)",
+    "midLat": 23.24305,
+    "midLng": -106.441864,
     "freeFlowBusKmh": 25.0,
     "coastalTourist": true,
     "points": [
@@ -409,6 +409,20 @@
         23.24629,
         -106.435797
       ],
+      [
+        23.246295,
+        -106.43577
+      ]
+    ]
+  },
+  {
+    "id": "buelna_int",
+    "name": "Av. Rafael Buelna (Gran Plaza / MEX 15)",
+    "midLat": 23.248423,
+    "midLng": -106.426362,
+    "freeFlowBusKmh": 25.0,
+    "coastalTourist": true,
+    "points": [
       [
         23.246295,
         -106.43577
@@ -564,10 +578,10 @@
     ]
   },
   {
-    "id": "sabalo",
-    "name": "Av. Camarón Sábalo (Zona Dorada)",
-    "midLat": 23.2655,
-    "midLng": -106.4648,
+    "id": "sabalo_cerritos",
+    "name": "Av. Camarón Sábalo (Marina / Cerritos)",
+    "midLat": 23.274433,
+    "midLng": -106.465317,
     "freeFlowBusKmh": 23.0,
     "coastalTourist": true,
     "points": [
@@ -1215,6 +1229,20 @@
         23.266205,
         -106.460425
       ],
+      [
+        23.266207,
+        -106.460494
+      ]
+    ]
+  },
+  {
+    "id": "sabalo_dorada",
+    "name": "Av. Camarón Sábalo (Zona Dorada)",
+    "midLat": 23.255957,
+    "midLng": -106.459122,
+    "freeFlowBusKmh": 23.0,
+    "coastalTourist": true,
+    "points": [
       [
         23.266207,
         -106.460494
@@ -1866,10 +1894,10 @@
     ]
   },
   {
-    "id": "malecon",
-    "name": "Av. Del Mar (Malecón)",
-    "midLat": 23.2247,
-    "midLng": -106.4259,
+    "id": "malecon_sur",
+    "name": "Av. Del Mar Sur (Centro / Pescador)",
+    "midLat": 23.21276,
+    "midLng": -106.421189,
     "freeFlowBusKmh": 23.0,
     "coastalTourist": true,
     "points": [
@@ -2157,6 +2185,20 @@
         23.221445,
         -106.423686
       ],
+      [
+        23.222569,
+        -106.424469
+      ]
+    ]
+  },
+  {
+    "id": "malecon_norte",
+    "name": "Av. Del Mar Norte (Acuario / Valentinos)",
+    "midLat": 23.232766,
+    "midLng": -106.435626,
+    "freeFlowBusKmh": 23.0,
+    "coastalTourist": true,
+    "points": [
       [
         23.222569,
         -106.424469
@@ -3028,10 +3070,10 @@
     ]
   },
   {
-    "id": "colosio",
-    "name": "Blvd. Luis Donaldo Colosio",
-    "midLat": 23.2452,
-    "midLng": -106.3953,
+    "id": "colosio_norte",
+    "name": "Blvd. Colosio Norte (Pradera / Múnich)",
+    "midLat": 23.254653,
+    "midLng": -106.404159,
     "freeFlowBusKmh": 26.0,
     "coastalTourist": false,
     "points": [
@@ -3251,6 +3293,20 @@
         23.246345,
         -106.395099
       ],
+      [
+        23.24549,
+        -106.394207
+      ]
+    ]
+  },
+  {
+    "id": "colosio_sur",
+    "name": "Blvd. Colosio Sur (Benito Juárez)",
+    "midLat": 23.237005,
+    "midLng": -106.389995,
+    "freeFlowBusKmh": 26.0,
+    "coastalTourist": false,
+    "points": [
       [
         23.24549,
         -106.394207

@@ -245,12 +245,16 @@ const Api = {
         return await response.json();
     },
 
-    sendTrafficTelemetry: async (lat, lng, speedKmh) => {
+    sendTrafficTelemetry: async (lat, lng, speedKmh, accuracy = null) => {
         try {
+            const payload = { lat, lng, speedKmh };
+            if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0) {
+                payload.accuracy = Math.round(accuracy);
+            }
             await fetch(`${API_BASE_URL}/traffic/telemetry`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ lat, lng, speedKmh }),
+                body: JSON.stringify(payload),
                 keepalive: true
             });
         } catch (_) {}

@@ -41,7 +41,8 @@ class TrafficControllerIntegrationTest {
     void returnsLiveCorridorsAndBlendsAnonymousTelemetrySafely() throws Exception {
         mockMvc.perform(get("/api/traffic/live"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.corridors", hasSize(8)))
+                .andExpect(jsonPath("$.corridors", hasSize(12)))
+                .andExpect(jsonPath("$.tomtomTilesEnabled", is(false)))
                 .andExpect(jsonPath("$.avgBusSpeedKmh", greaterThan(5.0)));
 
         // Reject out-of-bounds Mazatlan coordinates
@@ -58,19 +59,45 @@ class TrafficControllerIntegrationTest {
                                 "lat", 23.2448, "lng", -106.4367, "speedKmh", 180.0))))
                 .andExpect(status().isBadRequest());
 
-        // Accept valid Mazatlan telemetry near Av. Rafael Buelna
+        // Reject low-accuracy GPS reading (> 45m)
         mockMvc.perform(post("/api/traffic/telemetry")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "lat", 23.2448, "lng", -106.4367, "speedKmh", 9.5))))
+                                "lat", 23.2448, "lng", -106.4367, "speedKmh", 18.0, "accuracy", 120.0))))
+                .andExpect(status().isBadRequest());
+
+        // Accept valid Mazatlan telemetry near Av. Rafael Buelna (Gran Plaza / Costa)
+        mockMvc.perform(post("/api/traffic/telemetry")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "lat", 23.24305, "lng", -106.441864, "speedKmh", 9.5, "accuracy", 15.0))))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.ok").value(true));
 
-        // Live endpoint should now reflect community telemetry
+        // 2 Pulse incident reports on Malecon Sur degrade that corridor in live traffic
+        for (int i = 1; i <= 2; i++) {
+            final String ip = "10.55.0." + i;
+            mockMvc.perform(post("/api/pulse/incidents")
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "type", "bloqueo",
+                                    "zoneKey", "malecon_sur_test",
+                                    "zoneLabel", "Malecón Sur",
+                                    "description", "Cierre parcial",
+                                    "latitude", 23.21276,
+                                    "longitude", -106.421189
+                            ))))
+                    .andExpect(status().isCreated());
+        }
+
+        // Live endpoint should now reflect community telemetry + roadIncidents from Pulse
         mockMvc.perform(get("/api/traffic/live"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.source", containsString("gps_comunitario")))
-                .andExpect(jsonPath("$.communityCells", hasSize(greaterThanOrEqualTo(1))));
+                .andExpect(jsonPath("$.communityCells", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$.roadIncidents", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$.corridors[?(@.id == 'malecon_sur')].level", contains("lento")));
     }
 
     @Test

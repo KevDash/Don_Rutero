@@ -2751,7 +2751,11 @@ function estimateTripMinutes(walkMeters, busMeters, transferCount = 0, trafficMe
     const walkMin = walkMeters > 0 ? Math.max(1, Math.round(walkMeters / 80)) : 0;
     const busKmh = (trafficMetrics && trafficMetrics.effectiveSpeedKmh) ? trafficMetrics.effectiveSpeedKmh : 21.9;
     const metersPerMin = (busKmh * 1000) / 60;
-    const busMin = (busMeters && isFinite(busMeters)) ? Math.max(2, Math.round(busMeters / metersPerMin)) : 8;
+    const dwellMin = (busMeters && isFinite(busMeters) && busMeters > 300)
+        ? Math.round((busMeters / 450) * 0.22)
+        : 0;
+    const incidentMin = (trafficMetrics && trafficMetrics.incidentDelayMin) ? trafficMetrics.incidentDelayMin : 0;
+    const busMin = (busMeters && isFinite(busMeters)) ? Math.max(2, Math.round(busMeters / metersPerMin) + dwellMin + incidentMin) : 8;
     const transferMin = transferCount * 4;
     return walkMin + busMin + transferMin;
 }
@@ -5683,7 +5687,7 @@ function confirmStoppingActiveOnboardTrip(actionLabel = 'cambiar de ruta') {
 
 function processOnboardGpsPosition(pos) {
     if (!onboardState.active || onboardState.source !== 'gps' || !pos || !pos.coords) return;
-    const { latitude, longitude, speed } = pos.coords;
+    const { latitude, longitude, speed, accuracy } = pos.coords;
     const distMazatlan = calculateDistanceMeters(latitude, longitude, 23.2329, -106.4062);
     if (distMazatlan > 60000) {
         if (!onboardState.notifiedFarFromRoute) {
@@ -5729,9 +5733,10 @@ function processOnboardGpsPosition(pos) {
             ? (onboardState.liveBusSpeedKmh * 0.55 + clamped * 0.45)
             : clamped;
 
-        if (nowMs - onboardState.lastTelemetrySentMs >= 25000 && typeof Api.sendTrafficTelemetry === 'function') {
+        const hasGoodGpsAccuracy = typeof accuracy !== 'number' || !isFinite(accuracy) || accuracy <= 35;
+        if (hasGoodGpsAccuracy && measuredKmh >= 5.5 && nowMs - onboardState.lastTelemetrySentMs >= 25000 && typeof Api.sendTrafficTelemetry === 'function') {
             onboardState.lastTelemetrySentMs = nowMs;
-            Api.sendTrafficTelemetry(latitude, longitude, Math.round(measuredKmh * 10) / 10);
+            Api.sendTrafficTelemetry(latitude, longitude, Math.round(measuredKmh * 10) / 10, accuracy);
         }
     }
 
@@ -6093,7 +6098,7 @@ function getTrafficSourceHumanLabel(data) {
     if (!data) return '';
     if (data.source === 'tomtom_y_gps') return tUi('traffic_src_tomtom_gps');
     if (data.source === 'tomtom') return tUi('traffic_src_tomtom');
-    if (data.source === 'gps_comunitario') return tUi('traffic_src_gps');
+    if (data.source === 'gps_comunitario' || data.source === 'pulso_comunitario') return tUi('traffic_src_gps');
     return tUi('traffic_src_est');
 }
 
@@ -6201,19 +6206,44 @@ function computeRouteTrafficMetrics(travelCoords, busMeters) {
         freeKmh = 23.0;
     }
 
+    let incidentDelayMin = 0;
+    const roadIncidents = Array.isArray(data.roadIncidents) ? data.roadIncidents : [];
+    if (coords.length > 0 && roadIncidents.length > 0) {
+        const step = Math.max(1, Math.floor(coords.length / 24));
+        for (const inc of roadIncidents) {
+            if (typeof inc.latitude !== 'number' || typeof inc.longitude !== 'number') continue;
+            let hitsRoute = false;
+            for (let i = 0; i < coords.length; i += step) {
+                const p = coords[i];
+                if (p && typeof p.latitude === 'number' && typeof p.longitude === 'number'
+                    && calculateDistanceMeters(p.latitude, p.longitude, inc.latitude, inc.longitude) <= 350) {
+                    hitsRoute = true;
+                    break;
+                }
+            }
+            if (hitsRoute) {
+                incidentDelayMin += inc.severity === 'danger' ? 4 : 2;
+                if (incidentDelayMin >= 8) {
+                    incidentDelayMin = 8;
+                    break;
+                }
+            }
+        }
+    }
+
     effectiveKmh = Math.max(9.0, Math.min(26.0, Math.round(effectiveKmh * 10) / 10));
-    let delayMin = 0;
+    let delayMin = incidentDelayMin;
     if (busMeters && isFinite(busMeters) && busMeters > 200) {
         const freeMin = (busMeters / 1000) / Math.max(18, freeKmh) * 60;
         const currMin = (busMeters / 1000) / effectiveKmh * 60;
-        delayMin = Math.max(0, Math.round(currMin - freeMin));
+        delayMin += Math.max(0, Math.round(currMin - freeMin));
     }
 
     const level = (effectiveKmh < 14.5 || delayMin >= 5) ? 'lento'
         : (effectiveKmh < 18.5 || delayMin >= 2) ? 'moderado'
         : 'fluido';
 
-    return { effectiveSpeedKmh: effectiveKmh, delayMin, level };
+    return { effectiveSpeedKmh: effectiveKmh, delayMin, incidentDelayMin, level };
 }
 
 function formatTripTrafficSummaryHtml() {

@@ -953,6 +953,7 @@ function renderTrafficOverlay(trafficData, enabled) {
         const srcText = corr.source === 'tomtom_y_gps' ? 'TomTom + GPS en vivo'
             : corr.source === 'tomtom' ? 'TomTom en vivo'
             : corr.source === 'gps_comunitario' ? 'GPS en vivo Don Rutero'
+            : corr.source === 'pulso_comunitario' ? 'Pulso comunitario en vivo'
             : 'Estimación por horario';
 
         const halo = L.polyline(corr.points, {
@@ -994,5 +995,22 @@ function renderTrafficOverlay(trafficData, enabled) {
             { sticky: true }
         );
         trafficCorridorGroup.addLayer(dot);
+    });
+
+    const roadIncidents = Array.isArray(trafficData.roadIncidents) ? trafficData.roadIncidents : [];
+    roadIncidents.forEach((inc) => {
+        if (inc.source !== 'tomtom_incidents' || typeof inc.latitude !== 'number' || typeof inc.longitude !== 'number') return;
+        const incColor = inc.severity === 'danger' ? '#DC2626' : '#D97706';
+        const incDot = L.circleMarker([inc.latitude, inc.longitude], {
+            radius: 8,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: incColor,
+            fillOpacity: 0.95
+        }).bindTooltip(
+            `<strong>${escapeMapHtml(inc.title || 'Incidente vial')}</strong>${inc.zoneLabel ? `<br>${escapeMapHtml(inc.zoneLabel)}` : ''}<br><span style="opacity:0.8;font-size:0.75em;">TomTom Traffic</span>`,
+            { sticky: true }
+        );
+        trafficCorridorGroup.addLayer(incDot);
     });
 }
