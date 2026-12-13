@@ -2378,7 +2378,7 @@ function clearTripMapMarkers({ clearLocationMarker = false } = {}) {
     }
 }
 
-function clearTripPlanner({ silent = false } = {}) {
+function clearTripPlanner({ silent = false, clearLocationMarker = true } = {}) {
     cancelTripMapPickMode();
     selectedOrigin = null;
     selectedDestination = null;
@@ -2400,7 +2400,7 @@ function clearTripPlanner({ silent = false } = {}) {
     if (resultsContainer) resultsContainer.innerHTML = '';
     if (sortTabs) sortTabs.style.display = 'none';
 
-    clearTripMapMarkers({ clearLocationMarker: true });
+    clearTripMapMarkers({ clearLocationMarker });
     clearMapDrawings();
     updateActiveTouristChip(null);
     if (typeof stopOnboardTrip === 'function') stopOnboardTrip({ silent: true });
@@ -2481,10 +2481,9 @@ function switchSidebarMode(mode) {
         if (secRutas) secRutas.style.display = 'flex';
         if (secPlan) secPlan.style.display = 'none';
 
-        // Al volver a Ver Rutas sin un detalle abierto, limpiar trazado/pines del planificador previo
+        // Al volver a Ver Rutas sin un detalle abierto, limpiar búsqueda, trazado y pines del planificador previo
         if (!detailPanel || !detailPanel.classList.contains('visible')) {
-            clearTripMapMarkers();
-            clearMapDrawings();
+            clearTripPlanner({ silent: true, clearLocationMarker: false });
             resetSidebarScrollTop(0);
         }
     } else {
