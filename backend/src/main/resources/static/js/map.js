@@ -127,7 +127,11 @@ function clearMapDrawings() {
         activeArrows = [];
     }
 
-    setPhysicalStopsVisible(true);
+    if (typeof window !== 'undefined') {
+        setPhysicalStopsVisible(!window._trafficOverlayActive);
+    } else {
+        setPhysicalStopsVisible(true);
+    }
 }
 
 // Dibuja flechas de dirección adaptativas al zoom y al área visible del mapa
@@ -912,8 +916,48 @@ function getTrafficLevelLabel(level) {
     return 'Tráfico fluido';
 }
 
+function getTomTomIncidentVisualMeta(inc) {
+    const type = String((inc && inc.type) || '');
+    const cat = Number(inc && inc.iconCategory);
+    const title = String((inc && inc.title) || '').toLowerCase();
+    const isDanger = inc && inc.severity === 'danger';
+
+    const banSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="7" y1="12" x2="17" y2="12"></line></svg>';
+    const crashSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+    const worksSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>';
+    const laneSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline><line x1="4" y1="5" x2="4" y2="19"></line></svg>';
+    const rainSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>';
+    const jamSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"></rect><circle cx="12" cy="7" r="1.4" fill="currentColor"></circle><circle cx="12" cy="12" r="1.4" fill="currentColor"></circle><circle cx="12" cy="17" r="1.4" fill="currentColor"></circle></svg>';
+
+    if (type === 'bloqueo' || cat === 8 || title.includes('cerrad')) {
+        return { svg: banSvg, color: '#DC2626', tag: 'Calle cerrada' };
+    }
+    if (type === 'accidente' || cat === 1 || title.includes('accidente') || title.includes('choque')) {
+        return { svg: crashSvg, color: '#DC2626', tag: 'Accidente vial' };
+    }
+    if (type === 'carril_cerrado' || cat === 7 || title.includes('carril')) {
+        return { svg: laneSvg, color: '#EA580C', tag: 'Carril cerrado' };
+    }
+    if (type === 'obras' || cat === 9 || title.includes('obra')) {
+        return { svg: worksSvg, color: '#D97706', tag: 'Obras en vía' };
+    }
+    if (type === 'clima' || cat === 4 || cat === 5 || cat === 10 || cat === 11) {
+        return { svg: rainSvg, color: isDanger ? '#DC2626' : '#0284C7', tag: 'Lluvia / Agua en vía' };
+    }
+    if (type === 'unidad_averiada' || cat === 14) {
+        return { svg: crashSvg, color: '#D97706', tag: 'Vehículo varado' };
+    }
+    if (isDanger || title.includes('parado')) {
+        return { svg: jamSvg, color: '#DC2626', tag: 'Tráfico detenido' };
+    }
+    return { svg: jamSvg, color: '#D97706', tag: 'Tráfico lento' };
+}
+
 function renderTrafficOverlay(trafficData, enabled) {
     if (!mapInstance) return;
+    if (typeof window !== 'undefined') {
+        window._trafficOverlayActive = Boolean(enabled && trafficData);
+    }
 
     if (tomtomTrafficTileLayer && mapInstance.hasLayer(tomtomTrafficTileLayer)) {
         mapInstance.removeLayer(tomtomTrafficTileLayer);
@@ -921,7 +965,16 @@ function renderTrafficOverlay(trafficData, enabled) {
     if (trafficCorridorGroup) {
         trafficCorridorGroup.clearLayers();
     }
-    if (!enabled || !trafficData) return;
+    if (!enabled || !trafficData) {
+        if (activePolylines.length === 0) {
+            setPhysicalStopsVisible(true);
+        }
+        return;
+    }
+
+    if (activePolylines.length === 0) {
+        setPhysicalStopsVisible(false);
+    }
 
     if (trafficData.tomtomTilesEnabled && typeof API_BASE_URL === 'string') {
         if (!tomtomTrafficTileLayer) {
@@ -1000,17 +1053,31 @@ function renderTrafficOverlay(trafficData, enabled) {
     const roadIncidents = Array.isArray(trafficData.roadIncidents) ? trafficData.roadIncidents : [];
     roadIncidents.forEach((inc) => {
         if (inc.source !== 'tomtom_incidents' || typeof inc.latitude !== 'number' || typeof inc.longitude !== 'number') return;
-        const incColor = inc.severity === 'danger' ? '#DC2626' : '#D97706';
-        const incDot = L.circleMarker([inc.latitude, inc.longitude], {
-            radius: 8,
-            color: '#ffffff',
-            weight: 2,
-            fillColor: incColor,
-            fillOpacity: 0.95
-        }).bindTooltip(
-            `<strong>${escapeMapHtml(inc.title || 'Incidente vial')}</strong>${inc.zoneLabel ? `<br>${escapeMapHtml(inc.zoneLabel)}` : ''}<br><span style="opacity:0.8;font-size:0.75em;">TomTom Traffic</span>`,
-            { sticky: true }
-        );
-        trafficCorridorGroup.addLayer(incDot);
+        const meta = getTomTomIncidentVisualMeta(inc);
+        const icon = L.divIcon({
+            className: 'tomtom-incident-marker',
+            html: `<div class="tomtom-incident-badge" style="background:${meta.color};">${meta.svg}</div>`,
+            iconSize: [26, 26],
+            iconAnchor: [13, 13]
+        });
+        const titleText = inc.title || meta.tag;
+        const zoneLine = inc.zoneLabel
+            ? `<p style="margin:0 0 4px 0;font-size:0.78rem;color:#334155;line-height:1.35;">${escapeMapHtml(inc.zoneLabel)}</p>`
+            : '';
+        const popupHtml = `
+            <div style="font-family:inherit;min-width:190px;max-width:250px;">
+                <span style="display:inline-block;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:${meta.color}1A;color:${meta.color};margin-bottom:4px;">${escapeMapHtml(meta.tag)}</span>
+                <h4 style="margin:0 0 4px 0;font-size:0.88rem;color:#0F172A;">${escapeMapHtml(titleText)}</h4>
+                ${zoneLine}
+                <span style="font-size:0.7rem;color:#64748B;">Fuente: TomTom Traffic en vivo</span>
+            </div>
+        `;
+        const incMarker = L.marker([inc.latitude, inc.longitude], {
+            icon,
+            zIndexOffset: 1150
+        })
+            .bindPopup(popupHtml)
+            .bindTooltip(`<strong>${escapeMapHtml(titleText)}</strong>${inc.zoneLabel ? `<br>${escapeMapHtml(inc.zoneLabel)}` : ''}`, { sticky: true });
+        trafficCorridorGroup.addLayer(incMarker);
     });
 }

@@ -566,16 +566,21 @@ public class TrafficService {
                     eventDesc = events.get(0).path("description").asText("").trim();
                 }
                 if (eventDesc.isEmpty()) {
-                    eventDesc = iconCat == 8 ? "Cierre vial" : (iconCat == 1 ? "Accidente vial" : (iconCat == 9 ? "Obras en vía" : "Congestión vial"));
+                    eventDesc = defaultTomTomEventTitle(iconCat);
                 }
                 String from = props.path("from").asText("").trim();
                 String to = props.path("to").asText("").trim();
                 String zoneLabel = (!from.isEmpty() && !to.isEmpty()) ? (from + " – " + to) : (!from.isEmpty() ? from : "Mazatlán");
                 if (zoneLabel.length() > 110) zoneLabel = zoneLabel.substring(0, 107) + "...";
 
-                boolean severe = magnitude >= 3 || iconCat == 8 || iconCat == 1;
+                String lowerDesc = eventDesc.toLowerCase(Locale.ROOT);
+                String mappedType = mapTomTomCategoryToType(iconCat, lowerDesc);
+                boolean severe = magnitude >= 3 || iconCat == 8 || iconCat == 1
+                        || lowerDesc.contains("parado") || lowerDesc.contains("cerrad");
                 Map<String, Object> item = new LinkedHashMap<>();
-                item.put("type", iconCat == 8 ? "bloqueo" : (iconCat == 1 ? "accidente" : "trafico_pesado"));
+                item.put("type", mappedType);
+                item.put("iconCategory", iconCat);
+                item.put("magnitude", magnitude);
                 item.put("severity", severe ? "danger" : "warning");
                 item.put("title", eventDesc);
                 item.put("zoneLabel", zoneLabel);
@@ -588,6 +593,30 @@ public class TrafficService {
         } catch (Exception e) {
             log.debug("TomTom incidents omitido: {} - {}", e.getClass().getSimpleName(), redactApiKey(e.getMessage()));
         }
+    }
+
+    private String mapTomTomCategoryToType(int iconCat, String lowerDesc) {
+        if (iconCat == 8 || lowerDesc.contains("cerrad")) return "bloqueo";
+        if (iconCat == 1 || lowerDesc.contains("accidente") || lowerDesc.contains("choque")) return "accidente";
+        if (iconCat == 7 || lowerDesc.contains("carril")) return "carril_cerrado";
+        if (iconCat == 9 || lowerDesc.contains("obra")) return "obras";
+        if (iconCat == 4 || iconCat == 5 || iconCat == 10 || iconCat == 11 || lowerDesc.contains("inund") || lowerDesc.contains("lluvia")) return "clima";
+        if (iconCat == 14 || lowerDesc.contains("averiad")) return "unidad_averiada";
+        if (iconCat == 2 || iconCat == 3) return "peligro";
+        return "trafico_pesado";
+    }
+
+    private String defaultTomTomEventTitle(int iconCat) {
+        return switch (iconCat) {
+            case 8 -> "Calle cerrada";
+            case 1 -> "Accidente vial";
+            case 7 -> "Carril cerrado";
+            case 9 -> "Obras en vía";
+            case 4, 5, 10, 11 -> "Condición climática / agua";
+            case 14 -> "Vehículo averiado";
+            case 2, 3 -> "Precaución en vía";
+            default -> "Congestión vial";
+        };
     }
 
     private double[] extractIncidentCenter(JsonNode geom) {

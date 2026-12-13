@@ -307,6 +307,7 @@ a { text-decoration: none; }
     gap: 6px;
     overflow-x: auto;
     padding-bottom: 2px;
+    padding-right: 30px;
     scroll-behavior: smooth;
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -2938,6 +2939,27 @@ body:has(.sidebar.collapsed) .leaflet-top.leaflet-left {
 .physical-stop-marker {
     will-change: transform;
     contain: layout style;
+}
+.tomtom-incident-marker {
+    background: transparent;
+    border: none;
+}
+.tomtom-incident-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+    cursor: pointer;
+}
+.traffic-legend-hint {
+    margin-top: 4px;
+    font-size: 0.68rem;
+    color: var(--text-muted);
 }
 .rutero-cluster {
     display: flex;
