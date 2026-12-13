@@ -516,15 +516,35 @@ async function refreshAdminRoutes() {
     }
 }
 
+function normalizeAdminSearchText(str) {
+    return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function matchesAdminSearchQuery(haystack, query) {
+    const nQuery = normalizeAdminSearchText(query);
+    if (!nQuery) return true;
+    const nHay = normalizeAdminSearchText(haystack);
+    if (!nHay) return false;
+    if (nHay.includes(nQuery)) return true;
+    const tokens = nQuery.split(' ').filter(Boolean);
+    return tokens.length > 0 && tokens.every(tok => nHay.includes(tok));
+}
+
 function getFilteredAdminRoutes() {
-    const query = routeSearchText.trim().toLowerCase();
+    const query = routeSearchText.trim();
     return adminRoutes.filter(route => {
         const isActive = route.active !== false;
         if (routeStatusFilter === 'active' && !isActive) return false;
         if (routeStatusFilter === 'inactive' && isActive) return false;
         if (query) {
-            const hay = `${route.name || ''} ${route.description || ''}`.toLowerCase();
-            if (!hay.includes(query)) return false;
+            const hay = `${route.name || ''} ${route.description || ''}`;
+            if (!matchesAdminSearchQuery(hay, query)) return false;
         }
         return true;
     });
@@ -666,12 +686,13 @@ async function selectRouteAdmin(routeId, cardElement) {
 }
 
 function getFilteredAdminStops() {
-    const query = stopSearchText.trim().toLowerCase();
+    const query = stopSearchText.trim();
     return physicalStopsData.filter(stop => {
         if (stopStatusFilter === 'orphan' && Number(stop.routeCount || 0) > 0) return false;
         if (query) {
-            const hay = `${stop.name || ''} ${stop.address || ''} ${stop.type || ''}`.toLowerCase();
-            if (!hay.includes(query)) return false;
+            const routeNamesText = Array.isArray(stop.routeNames) ? stop.routeNames.join(' ') : '';
+            const hay = `${stop.name || ''} ${stop.address || ''} ${stop.type || ''} ${routeNamesText}`;
+            if (!matchesAdminSearchQuery(hay, query)) return false;
         }
         return true;
     });
@@ -1982,69 +2003,268 @@ async function fetchReverseOSMForStop(lat, lng) {
     }
 }
 
-async function searchAdminOSMPlaces(query) {
+let _adminOsmReqSeq = 0;
+let _adminOsmController = null;
+const _adminOsmQueryCache = new Map();
+
+function scoreAdminLocalItem(queryNorm, title, extra) {
+    const nTitle = normalizeAdminSearchText(title);
+    const nExtra = normalizeAdminSearchText(extra);
+    const combined = nExtra ? `${nTitle} ${nExtra}` : nTitle;
+    if (!queryNorm || !combined) return 0;
+    if (nTitle === queryNorm) return 150;
+    if (nTitle.startsWith(queryNorm)) return 120;
+    if (nTitle.includes(queryNorm)) return 90;
+    if (combined.includes(queryNorm)) return 55;
+    const tokens = queryNorm.split(' ').filter(Boolean);
+    if (tokens.length > 0 && tokens.every(tok => combined.includes(tok))) return 40;
+    return 0;
+}
+
+function renderAdminLocalSearchResults(query) {
+    const dropdown = document.getElementById('admin-osm-suggestions');
+    if (!dropdown) return 0;
+
+    const trimmed = (query || '').trim();
+    const nQuery = normalizeAdminSearchText(trimmed);
+    if (!nQuery) {
+        dropdown.style.display = 'none';
+        dropdown.innerHTML = '';
+        return 0;
+    }
+
+    const matchedRoutes = [];
+    for (const route of adminRoutes) {
+        const s = scoreAdminLocalItem(nQuery, route.name, route.description || '');
+        if (s > 0) matchedRoutes.push({ route, score: s + 10 });
+    }
+    matchedRoutes.sort((a, b) => b.score - a.score);
+
+    const matchedStops = [];
+    for (const stop of physicalStopsData) {
+        const routeNamesText = Array.isArray(stop.routeNames) ? stop.routeNames.join(' ') : '';
+        const s = scoreAdminLocalItem(nQuery, stop.name, `${stop.address || ''} ${stop.type || ''} ${routeNamesText}`);
+        if (s > 0) matchedStops.push({ stop, score: s });
+    }
+    matchedStops.sort((a, b) => b.score - a.score);
+
+    let html = '';
+
+    matchedRoutes.slice(0, 5).forEach(({ route }) => {
+        const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(route.color || '').trim()) ? route.color.trim() : '#E63E21';
+        const statusText = route.active === false ? 'Ruta BD · Oculta' : 'Ruta BD';
+        html += `
+            <div class="search-suggestion-item" data-admin-route-id="${Number(route.id)}">
+                <div class="suggestion-icon" style="background: ${safeColor};">
+                    <img src="assets/icons/ui_camion.svg" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">
+                </div>
+                <div class="suggestion-content">
+                    <div class="suggestion-title">${escapeAdminHtml(route.name)}</div>
+                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                        <span class="suggestion-badge" style="background: ${safeColor}15; color: ${safeColor};">${escapeAdminHtml(statusText)}</span>
+                        <span class="suggestion-subtitle">${escapeAdminHtml(route.description || `${Number(route.coordCount || 0)} pts · ${Number(route.stopCount || 0)} paradas`)}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    });
+
+    matchedStops.slice(0, 6).forEach(({ stop }) => {
+        const config = (typeof getStopIconConfig === 'function')
+            ? getStopIconConfig(stop.name, stop.type)
+            : { iconUrl: 'assets/icons/pin_parada.svg', bgColor: '#475569', category: 'Parada BD' };
+        const iconHtml = (typeof renderStopCategorySvg === 'function')
+            ? renderStopCategorySvg(config.iconKey, 15)
+            : `<img src="${config.iconUrl}" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
+        const rCount = Number(stop.routeCount || 0);
+        const badgeText = rCount > 0 ? `Parada BD · ${rCount} ruta${rCount > 1 ? 's' : ''}` : 'Parada BD · Sin ruta';
+        const subtitle = stop.address || (Array.isArray(stop.routeNames) && stop.routeNames.length > 0 ? stop.routeNames.slice(0, 3).join(', ') : 'Mazatlán, Sinaloa');
+        html += `
+            <div class="search-suggestion-item" data-admin-stop-id="${Number(stop.id)}">
+                <div class="suggestion-icon" style="background: ${config.bgColor};">
+                    ${iconHtml}
+                </div>
+                <div class="suggestion-content">
+                    <div class="suggestion-title">${escapeAdminHtml(stop.name)}</div>
+                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                        <span class="suggestion-badge" style="background: ${config.bgColor}15; color: ${config.bgColor};">${escapeAdminHtml(badgeText)}</span>
+                        <span class="suggestion-subtitle">${escapeAdminHtml(subtitle)}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    });
+
+    const localCount = Math.min(5, matchedRoutes.length) + Math.min(6, matchedStops.length);
+    dropdown.dataset.lastQuery = trimmed;
+
+    if (trimmed.length >= 3) {
+        html += `<div data-admin-osm-placeholder="true" style="padding: 10px 12px; text-align: center; color: var(--text-muted); font-size: 0.78rem;">Buscando en OpenStreetMap para "${escapeAdminHtml(trimmed)}"...</div>`;
+    } else if (localCount === 0) {
+        dropdown.style.display = 'none';
+        dropdown.innerHTML = '';
+        return 0;
+    }
+
+    dropdown.innerHTML = html;
+    dropdown.style.display = 'block';
+
+    dropdown.querySelectorAll('[data-admin-route-id]').forEach(el => {
+        el.addEventListener('click', () => {
+            const rid = Number(el.getAttribute('data-admin-route-id'));
+            dropdown.style.display = 'none';
+            const rObj = adminRoutes.find(x => Number(x.id) === rid);
+            const searchInput = document.getElementById('admin-osm-search-input');
+            if (searchInput && rObj) searchInput.value = rObj.name;
+            switchAdminTab('routes');
+            const card = document.querySelector(`#route-list .route-card[data-id="${rid}"]`);
+            selectRouteAdmin(rid, card);
+            if (card && typeof card.scrollIntoView === 'function') {
+                card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        });
+    });
+
+    dropdown.querySelectorAll('[data-admin-stop-id]').forEach(el => {
+        el.addEventListener('click', () => {
+            const sid = Number(el.getAttribute('data-admin-stop-id'));
+            dropdown.style.display = 'none';
+            const sObj = physicalStopsData.find(x => Number(x.id) === sid);
+            const searchInput = document.getElementById('admin-osm-search-input');
+            if (searchInput && sObj) searchInput.value = sObj.name;
+            switchAdminTab('stops');
+            focusPhysicalStopOnMap(sid);
+        });
+    });
+
+    return localCount;
+}
+
+function renderAdminOSMItemsIntoDropdown(items, trimmed) {
+    const dropdown = document.getElementById('admin-osm-suggestions');
+    if (!dropdown || dropdown.style.display === 'none') return;
+    if (dropdown.dataset.lastQuery && dropdown.dataset.lastQuery !== trimmed) return;
+
+    adminOsmSearchResults = (Array.isArray(items) ? items : []).filter(item => {
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        return !isNaN(lat) && !isNaN(lng) && lat >= 23.13 && lat <= 23.38 && lng >= -106.54 && lng <= -106.28;
+    });
+
+    const placeholder = dropdown.querySelector('[data-admin-osm-placeholder="true"]');
+    dropdown.querySelectorAll('[data-osm-idx]').forEach(el => el.remove());
+
+    if (adminOsmSearchResults.length === 0) {
+        const hasLocal = dropdown.querySelector('[data-admin-route-id], [data-admin-stop-id]') !== null;
+        if (placeholder) {
+            if (hasLocal) placeholder.remove();
+            else placeholder.innerHTML = `Sin resultados en BD ni en OSM para "${escapeAdminHtml(trimmed)}"`;
+        }
+        return;
+    }
+
+    const osmHtml = adminOsmSearchResults.map((item, idx) => {
+        const firstPart = (item.display_name || '').split(',')[0].trim();
+        const title = item.name || (isNaN(firstPart) ? firstPart : ((item.display_name || '').split(',')[1] || firstPart).trim());
+        const address = formatOSMAddress(item) || item.display_name || 'Mazatlán, Sinaloa';
+        const stopType = inferStopTypeFromOSM(item.class, item.type);
+        const config = (typeof getStopIconConfig === 'function')
+            ? getStopIconConfig(title, stopType)
+            : { iconUrl: 'assets/icons/ui_ubicacion.svg', bgColor: '#059669', category: 'Lugar OSM' };
+
+        const osmIconHtml = (typeof renderStopCategorySvg === 'function')
+            ? renderStopCategorySvg(config.iconKey, 15)
+            : `<img src="${config.iconUrl}" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
+        return `
+            <div class="search-suggestion-item" data-osm-idx="${idx}">
+                <div class="suggestion-icon" style="background: ${config.bgColor};">
+                    ${osmIconHtml}
+                </div>
+                <div class="suggestion-content">
+                    <div class="suggestion-title">${escapeAdminHtml(title)}</div>
+                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                        <span class="suggestion-badge" style="background: ${config.bgColor}15; color: ${config.bgColor};">${escapeAdminHtml(`${config.category || 'Lugar'} · OSM`)}</span>
+                        <span class="suggestion-subtitle">${escapeAdminHtml(address)}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    if (placeholder) placeholder.remove();
+    dropdown.insertAdjacentHTML('beforeend', osmHtml);
+
+    dropdown.querySelectorAll('[data-osm-idx]').forEach(el => {
+        el.addEventListener('click', () => {
+            const idx = parseInt(el.getAttribute('data-osm-idx'), 10);
+            if (!isNaN(idx) && adminOsmSearchResults[idx]) {
+                selectAdminOSMPlace(adminOsmSearchResults[idx]);
+            }
+        });
+    });
+}
+
+async function searchAdminOSMPlaces(query, options = {}) {
     const dropdown = document.getElementById('admin-osm-suggestions');
     if (!dropdown) return;
 
     const trimmed = (query || '').trim();
-    if (trimmed.length < 3) {
-        dropdown.style.display = 'none';
+    if (!options.skipLocalRender) {
+        renderAdminLocalSearchResults(trimmed);
+    }
+    if (trimmed.length < 3) return;
+
+    const cacheKey = normalizeAdminSearchText(trimmed);
+    if (cacheKey && _adminOsmQueryCache.has(cacheKey)) {
+        renderAdminOSMItemsIntoDropdown(_adminOsmQueryCache.get(cacheKey), trimmed);
         return;
     }
 
-    dropdown.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">Buscando en OpenStreetMap...</div>`;
-    dropdown.style.display = 'block';
+    if (_adminOsmController) {
+        try { _adminOsmController.abort(); } catch (_) {}
+    }
+    _adminOsmController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const seq = ++_adminOsmReqSeq;
+    const timeoutId = _adminOsmController ? setTimeout(() => {
+        try { _adminOsmController.abort('timeout'); } catch (_) {}
+    }, 6000) : null;
 
     try {
-        const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(trimmed + ', Mazatlan, Sinaloa')}&format=json&limit=6&addressdetails=1`;
-        const response = await fetch(url);
-        const data = await response.json();
-        adminOsmSearchResults = Array.isArray(data) ? data : [];
-
-        if (adminOsmSearchResults.length === 0) {
-            dropdown.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">Sin resultados en OSM para "${escapeAdminHtml(trimmed)}"</div>`;
-            return;
-        }
-
-        dropdown.innerHTML = adminOsmSearchResults.map((item, idx) => {
-            const firstPart = (item.display_name || '').split(',')[0].trim();
-            const title = item.name || (isNaN(firstPart) ? firstPart : ((item.display_name || '').split(',')[1] || firstPart).trim());
-            const address = formatOSMAddress(item) || item.display_name || 'Mazatlán, Sinaloa';
-            const stopType = inferStopTypeFromOSM(item.class, item.type);
-            const config = (typeof getStopIconConfig === 'function')
-                ? getStopIconConfig(title, stopType)
-                : { iconUrl: 'assets/icons/ui_ubicacion.svg', bgColor: '#059669', category: 'Lugar OSM' };
-
-            const osmIconHtml = (typeof renderStopCategorySvg === 'function')
-                ? renderStopCategorySvg(config.iconKey, 15)
-                : `<img src="${config.iconUrl}" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
-            return `
-                <div class="search-suggestion-item" data-osm-idx="${idx}">
-                    <div class="suggestion-icon" style="background: ${config.bgColor};">
-                        ${osmIconHtml}
-                    </div>
-                    <div class="suggestion-content">
-                        <div class="suggestion-title">${escapeAdminHtml(title)}</div>
-                        <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                            <span class="suggestion-badge" style="background: ${config.bgColor}15; color: ${config.bgColor};">${escapeAdminHtml(config.category || 'OSM')}</span>
-                            <span class="suggestion-subtitle">${escapeAdminHtml(address)}</span>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        dropdown.querySelectorAll('[data-osm-idx]').forEach(el => {
-            el.addEventListener('click', () => {
-                const idx = parseInt(el.getAttribute('data-osm-idx'), 10);
-                if (!isNaN(idx) && adminOsmSearchResults[idx]) {
-                    selectAdminOSMPlace(adminOsmSearchResults[idx]);
-                }
-            });
+        const params = new URLSearchParams({
+            q: `${trimmed}, Mazatlán, Sinaloa, México`,
+            format: 'jsonv2',
+            limit: '6',
+            addressdetails: '1',
+            viewbox: '-106.54,23.38,-106.28,23.13',
+            bounded: '1',
+            countrycodes: 'mx',
+            'accept-language': 'es'
         });
+        const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+        const response = await fetch(url, _adminOsmController ? { signal: _adminOsmController.signal } : undefined);
+        if (timeoutId) clearTimeout(timeoutId);
+        const data = await response.json();
+        if (cacheKey && Array.isArray(data)) {
+            if (_adminOsmQueryCache.size >= 50) {
+                const oldestKey = _adminOsmQueryCache.keys().next().value;
+                _adminOsmQueryCache.delete(oldestKey);
+            }
+            _adminOsmQueryCache.set(cacheKey, data);
+        }
+        if (seq !== _adminOsmReqSeq) return;
+
+        renderAdminOSMItemsIntoDropdown(data, trimmed);
     } catch (err) {
-        console.error('Error buscando en OSM:', err);
-        dropdown.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--danger); font-size: 0.82rem;">Error al consultar OpenStreetMap</div>`;
+        if (timeoutId) clearTimeout(timeoutId);
+        const aborted = err && err.name === 'AbortError';
+        if (aborted && _adminOsmController && _adminOsmController.signal && _adminOsmController.signal.reason !== 'timeout') return;
+        if (!aborted) console.error('Error buscando en OSM:', err);
+        const placeholder = dropdown.querySelector('[data-admin-osm-placeholder="true"]');
+        const hasLocal = dropdown.querySelector('[data-admin-route-id], [data-admin-stop-id]') !== null;
+        if (placeholder) {
+            if (hasLocal) placeholder.remove();
+            else placeholder.innerHTML = `<span style="color: var(--danger);">Sin conexión con OSM para "${escapeAdminHtml(trimmed)}"</span>`;
+        }
     }
 }
 
@@ -2715,24 +2935,41 @@ function setupAdminEventListeners(map) {
         }
     });
 
-    // Buscador OSM para ubicar y crear paradas sin salir del panel
+    // Buscador unificado en Admin: muestra Rutas y Paradas de BD al instante + lugares OSM
     const adminOsmInput = document.getElementById('admin-osm-search-input');
     const adminOsmDropdown = document.getElementById('admin-osm-suggestions');
     if (adminOsmInput && adminOsmDropdown) {
         adminOsmInput.addEventListener('input', (e) => {
             clearTimeout(adminOsmSearchTimer);
             const val = e.target.value;
-            if (val.trim().length < 3) {
+            const trimmed = val.trim();
+            if (!trimmed) {
                 adminOsmDropdown.style.display = 'none';
+                adminOsmDropdown.innerHTML = '';
                 return;
             }
-            adminOsmSearchTimer = setTimeout(() => searchAdminOSMPlaces(val), 450);
+            renderAdminLocalSearchResults(trimmed);
+            if (trimmed.length >= 3) {
+                const cacheKey = normalizeAdminSearchText(trimmed);
+                if (cacheKey && _adminOsmQueryCache.has(cacheKey)) {
+                    searchAdminOSMPlaces(val, { skipLocalRender: true });
+                } else {
+                    adminOsmSearchTimer = setTimeout(() => searchAdminOSMPlaces(val, { skipLocalRender: true }), 350);
+                }
+            }
+        });
+        adminOsmInput.addEventListener('focus', () => {
+            if (adminOsmInput.value.trim().length >= 1) {
+                searchAdminOSMPlaces(adminOsmInput.value);
+            }
         });
         adminOsmInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 clearTimeout(adminOsmSearchTimer);
                 searchAdminOSMPlaces(adminOsmInput.value);
+            } else if (e.key === 'Escape') {
+                adminOsmDropdown.style.display = 'none';
             }
         });
         document.addEventListener('click', (e) => {
