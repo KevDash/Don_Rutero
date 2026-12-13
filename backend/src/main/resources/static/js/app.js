@@ -394,6 +394,8 @@ function hydrateRoutesFromBootstrap(data, options = {}) {
     if (typeof syncRoutingWorkerCatalog === 'function') {
         syncRoutingWorkerCatalog(allRoutes);
     }
+    invalidateSearchCaches();
+    scheduleSearchIndexWarmup();
     updateDynamicCatalogStats(routes.length, stops.length);
     if (options.preserveFilters) {
         updateRouteDisplay();
@@ -466,6 +468,8 @@ async function loadRoutesList() {
         if (typeof syncRoutingWorkerCatalog === 'function') {
             syncRoutingWorkerCatalog(allRoutes);
         }
+        invalidateSearchCaches();
+        scheduleSearchIndexWarmup();
         updateDynamicCatalogStats(allRoutes.length, uniqueStopIds.size || undefined);
         renderRoutes(allRoutes);
     } catch (err) {
@@ -1410,20 +1414,23 @@ function updateRouteDisplay() {
         return;
     }
 
-    // Búsqueda inteligente por texto normalizado, tokens y sinónimos
-    const filtered = !q ? categoryRoutes : categoryRoutes
-        .map(r => {
-            const stopNames = (r.stopsList || []).map(rs => {
-                const s = rs.stop || rs;
-                return `${s.name || ''} ${s.address || ''} ${s.type || ''}`;
-            }).join(' ');
-            const localizedDesc = formatLocalizedRouteDescription(r.description || '');
-            const matchScore = scoreTextMatch(currentSearch, r.name, `${r.description || ''} ${localizedDesc} ${stopNames}`);
-            return { route: r, score: matchScore };
-        })
-        .filter(item => item.score > 0)
-        .sort((a, b) => (b.score - a.score) || compareRoutesAlphabetically(a.route, b.route))
-        .map(item => item.route);
+    // Búsqueda inteligente por texto normalizado, tokens y sinónimos (usando índice precalculado)
+    let filtered = categoryRoutes;
+    if (q) {
+        const querySpec = prepareSearchQuerySpec(currentSearch);
+        const routeEntriesById = new Map(ensureRouteSearchIndex().map(entry => [Number(entry.route.id), entry]));
+        filtered = categoryRoutes
+            .map(r => {
+                const indexed = routeEntriesById.get(Number(r.id));
+                const matchScore = indexed
+                    ? scoreTextMatch(querySpec, null, null, indexed.withStops)
+                    : scoreTextMatch(querySpec, r.name, r.description || '');
+                return { route: r, score: matchScore };
+            })
+            .filter(item => item.score > 0)
+            .sort((a, b) => (b.score - a.score) || compareRoutesAlphabetically(a.route, b.route))
+            .map(item => item.route);
+    }
 
     renderRoutes(filtered);
 }
@@ -1537,25 +1544,216 @@ function getSynonymsForQuery(normQuery, queryTokens) {
     return Array.from(groupIds).flatMap(id => SEARCH_SYNONYM_GROUPS[id]);
 }
 
-function scoreTextMatch(queryRaw, titleText, extraText = '') {
+function prepareSearchQuerySpec(queryRaw) {
+    if (queryRaw && typeof queryRaw === 'object' && queryRaw.__isQuerySpec) {
+        return queryRaw;
+    }
     const nQuery = normalizeSearchText(queryRaw);
-    if (!nQuery) return 1;
+    const qTokens = tokenizeSearchQuery(nQuery);
+    const phraseSyns = SEARCH_SYNONYM_MAP.has(nQuery)
+        ? Array.from(SEARCH_SYNONYM_MAP.get(nQuery)).flatMap(id => SEARCH_SYNONYM_GROUPS[id])
+        : null;
+    const tokenSynsMap = new Map();
+    qTokens.forEach(qt => {
+        if (SEARCH_SYNONYM_MAP.has(qt)) {
+            tokenSynsMap.set(qt, Array.from(SEARCH_SYNONYM_MAP.get(qt)).flatMap(id => SEARCH_SYNONYM_GROUPS[id]));
+        }
+    });
+    return { __isQuerySpec: true, nQuery, qTokens, phraseSyns, tokenSynsMap };
+}
 
+const _routeSearchIndexCache = { routesRef: null, routesLen: -1, lang: '', entries: [] };
+const _stopSearchMetaCache = { stopsRef: null, stopsLen: -1, entries: [] };
+const _stopPassingCacheState = { routesRef: null, routesLen: -1, stopsRef: null, stopsLen: -1, map: new Map() };
+let _searchWarmupTimer = null;
+
+function invalidateSearchCaches() {
+    _routeSearchIndexCache.routesRef = null;
+    _routeSearchIndexCache.routesLen = -1;
+    _stopSearchMetaCache.stopsRef = null;
+    _stopSearchMetaCache.stopsLen = -1;
+    _stopPassingCacheState.map.clear();
+    _stopPassingCacheState.routesRef = null;
+    _stopPassingCacheState.stopsRef = null;
+    if (_searchWarmupTimer) {
+        clearTimeout(_searchWarmupTimer);
+        _searchWarmupTimer = null;
+    }
+}
+
+function buildPrecomputedSearchEntry(titleText, extraText) {
     const nTitle = normalizeSearchText(titleText);
     const nExtra = normalizeSearchText(extraText);
-    const combined = nExtra ? `${nTitle} ${nExtra}` : nTitle;
+    const nCombined = nExtra ? `${nTitle} ${nExtra}` : nTitle;
+    return {
+        nTitle,
+        titleWords: nTitle ? nTitle.split(' ') : [],
+        nCombined,
+        combinedWords: nCombined ? nCombined.split(' ') : []
+    };
+}
+
+function computeRouteSearchBBox(coords) {
+    if (!Array.isArray(coords) || coords.length === 0) return null;
+    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+    for (let i = 0; i < coords.length; i++) {
+        const c = coords[i];
+        if (!c || c.latitude == null || c.longitude == null) continue;
+        const lat = Number(c.latitude);
+        const lng = Number(c.longitude);
+        if (!isFinite(lat) || !isFinite(lng)) continue;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+    }
+    if (!isFinite(minLat)) return null;
+    // Margen ~165 m en lat / ~180 m en lng para no descartar paradas dentro del umbral de 90 m
+    return {
+        minLat: minLat - 0.0015,
+        maxLat: maxLat + 0.0015,
+        minLng: minLng - 0.0018,
+        maxLng: maxLng + 0.0018
+    };
+}
+
+function ensureRouteSearchIndex() {
+    const lang = (window.DonRuteroI18n && typeof window.DonRuteroI18n.isEn === 'function' && window.DonRuteroI18n.isEn()) ? 'en' : 'es';
+    const routesArr = Array.isArray(allRoutes) ? allRoutes : [];
+    if (_routeSearchIndexCache.routesRef === routesArr &&
+        _routeSearchIndexCache.routesLen === routesArr.length &&
+        _routeSearchIndexCache.lang === lang) {
+        return _routeSearchIndexCache.entries;
+    }
+
+    const entries = routesArr.map(r => {
+        const linkedStopIds = new Set();
+        const linkedStopNames = new Set();
+        const stopTexts = [];
+        if (Array.isArray(r.stopsList)) {
+            for (let i = 0; i < r.stopsList.length; i++) {
+                const rs = r.stopsList[i];
+                const s = rs.stop || rs;
+                if (!s) continue;
+                if (s.id != null) linkedStopIds.add(Number(s.id));
+                const lowerName = String(s.name || '').trim().toLowerCase();
+                if (lowerName) linkedStopNames.add(lowerName);
+                stopTexts.push(`${s.name || ''} ${s.address || ''} ${s.type || ''}`);
+            }
+        }
+        const localizedDesc = formatLocalizedRouteDescription(r.description || '');
+        const baseDesc = `${r.description || ''} ${localizedDesc}`;
+        const withStops = buildPrecomputedSearchEntry(r.name, `${baseDesc} ${stopTexts.join(' ')}`);
+        const mainOnly = buildPrecomputedSearchEntry(r.name, baseDesc);
+        return {
+            route: r,
+            localizedDesc,
+            bbox: computeRouteSearchBBox(r.coordinatesList),
+            linkedStopIds,
+            linkedStopNames,
+            withStops,
+            mainOnly
+        };
+    });
+
+    _routeSearchIndexCache.routesRef = routesArr;
+    _routeSearchIndexCache.routesLen = routesArr.length;
+    _routeSearchIndexCache.lang = lang;
+    _routeSearchIndexCache.entries = entries;
+    return entries;
+}
+
+function ensureStopSearchMeta() {
+    const stopsArr = (typeof allPhysicalStopsList !== 'undefined' && Array.isArray(allPhysicalStopsList)) ? allPhysicalStopsList : [];
+    if (_stopSearchMetaCache.stopsRef === stopsArr &&
+        _stopSearchMetaCache.stopsLen === stopsArr.length) {
+        return _stopSearchMetaCache.entries;
+    }
+
+    const entries = stopsArr.map(stop => {
+        const config = (typeof getStopIconConfig === 'function')
+            ? getStopIconConfig(stop.name, stop.type)
+            : { iconKey: 'parada', iconUrl: 'assets/icons/pin_parada.svg', bgColor: '#475569', category: 'Destino' };
+        const baseEntry = buildPrecomputedSearchEntry(
+            stop.name,
+            `${stop.address || ''} ${stop.type || ''} ${config.category || ''}`
+        );
+        return {
+            stop,
+            config,
+            baseEntry,
+            withRoutesEntry: null,
+            routesSig: ''
+        };
+    });
+
+    _stopSearchMetaCache.stopsRef = stopsArr;
+    _stopSearchMetaCache.stopsLen = stopsArr.length;
+    _stopSearchMetaCache.entries = entries;
+    return entries;
+}
+
+function ensureStopPassingCacheFresh() {
+    const routesArr = Array.isArray(allRoutes) ? allRoutes : [];
+    const stopsArr = (typeof allPhysicalStopsList !== 'undefined' && Array.isArray(allPhysicalStopsList)) ? allPhysicalStopsList : [];
+    if (_stopPassingCacheState.routesRef !== routesArr ||
+        _stopPassingCacheState.routesLen !== routesArr.length ||
+        _stopPassingCacheState.stopsRef !== stopsArr ||
+        _stopPassingCacheState.stopsLen !== stopsArr.length) {
+        _stopPassingCacheState.map.clear();
+        _stopPassingCacheState.routesRef = routesArr;
+        _stopPassingCacheState.routesLen = routesArr.length;
+        _stopPassingCacheState.stopsRef = stopsArr;
+        _stopPassingCacheState.stopsLen = stopsArr.length;
+    }
+}
+
+function scheduleSearchIndexWarmup() {
+    if (_searchWarmupTimer) clearTimeout(_searchWarmupTimer);
+    _searchWarmupTimer = setTimeout(() => {
+        _searchWarmupTimer = null;
+        if (!Array.isArray(allRoutes) || allRoutes.length === 0) return;
+        ensureRouteSearchIndex();
+        const stopMetaList = ensureStopSearchMeta();
+        if (stopMetaList.length === 0) return;
+
+        let idx = 0;
+        const CHUNK_SIZE = 70;
+        function processChunk() {
+            const end = Math.min(idx + CHUNK_SIZE, stopMetaList.length);
+            for (; idx < end; idx++) {
+                getRoutesPassingStop(stopMetaList[idx].stop, 12);
+            }
+            if (idx < stopMetaList.length) {
+                _searchWarmupTimer = setTimeout(processChunk, 16);
+            } else {
+                _searchWarmupTimer = null;
+            }
+        }
+        processChunk();
+    }, 550);
+}
+
+function scoreTextMatch(queryRaw, titleText, extraText = '', precomputed = null) {
+    const spec = prepareSearchQuerySpec(queryRaw);
+    const nQuery = spec.nQuery;
+    if (!nQuery) return 1;
+
+    const target = precomputed || buildPrecomputedSearchEntry(titleText, extraText);
+    const nTitle = target.nTitle;
+    const nCombined = target.nCombined;
 
     let score = 0;
     if (nTitle === nQuery) score += 160;
     else if (nTitle.startsWith(nQuery)) score += 120;
     else if (nTitle.includes(nQuery)) score += 90;
-    else if (combined.includes(nQuery)) score += 55;
+    else if (nCombined.includes(nQuery)) score += 55;
 
-    const qTokens = tokenizeSearchQuery(nQuery);
+    const qTokens = spec.qTokens;
     if (qTokens.length === 0) return score;
 
-    const titleWords = nTitle ? nTitle.split(' ') : [];
-    const combinedWords = combined ? combined.split(' ') : [];
+    const titleWords = target.titleWords;
+    const combinedWords = target.combinedWords;
 
     let tokenScoreSum = 0;
     for (const qt of qTokens) {
@@ -1568,7 +1766,7 @@ function scoreTextMatch(queryRaw, titleText, extraText = '') {
             bestTok = 26;
         } else if (combinedWords.some(w => w === qt || w.startsWith(qt))) {
             bestTok = 18;
-        } else if (combined.includes(qt)) {
+        } else if (nCombined.includes(qt)) {
             bestTok = 14;
         } else if (qt.length >= 4) {
             const maxEdit = qt.length >= 7 ? 2 : 1;
@@ -1580,21 +1778,14 @@ function scoreTextMatch(queryRaw, titleText, extraText = '') {
         }
 
         if (bestTok === 0) {
-            // Intentar coincidencia referencial por sinónimo del token
-            const syns = SEARCH_SYNONYM_MAP.has(qt)
-                ? Array.from(SEARCH_SYNONYM_MAP.get(qt)).flatMap(id => SEARCH_SYNONYM_GROUPS[id])
-                : [];
+            const syns = spec.tokenSynsMap.get(qt) || [];
             if (syns.some(s => nTitle.includes(s))) bestTok = 15;
-            else if (syns.some(s => combined.includes(s))) bestTok = 11;
+            else if (syns.some(s => nCombined.includes(s))) bestTok = 11;
         }
 
         if (bestTok === 0) {
-            // Solo si la frase completa (ej. "seguro social") es un sinónimo exacto en el mapa
-            if (SEARCH_SYNONYM_MAP.has(nQuery)) {
-                const exactPhraseSyns = Array.from(SEARCH_SYNONYM_MAP.get(nQuery)).flatMap(id => SEARCH_SYNONYM_GROUPS[id]);
-                if (exactPhraseSyns.some(s => combined.includes(s))) {
-                    return score + 38;
-                }
+            if (spec.phraseSyns && spec.phraseSyns.some(s => nCombined.includes(s))) {
+                return score + 38;
             }
             return 0;
         }
@@ -1702,15 +1893,140 @@ function formatOsmSubtitle(item) {
     return cleanFull || 'Mazatlán, Sinaloa';
 }
 
+function attachDebouncedInputListener(inputEl, { onImmediate, onEmpty, onDebounced, delayMs = 90 }) {
+    if (!inputEl) return;
+    let timer = null;
+    inputEl.addEventListener('input', (e) => {
+        const val = e.target.value;
+        if (typeof onImmediate === 'function') onImmediate(val, e);
+        if (timer) clearTimeout(timer);
+        if (!val.trim()) {
+            if (typeof onEmpty === 'function') onEmpty();
+            return;
+        }
+        timer = setTimeout(() => {
+            timer = null;
+            if ((inputEl.value || '') !== val) return;
+            onDebounced(val);
+        }, delayMs);
+    });
+}
+
 let osmSearchTimeout = null;
 const _osmRequests = new Map();
+const _osmRawPlacesCache = new Map();
+
+function renderOsmSuggestionsFromData(data, query, dropdownId, type) {
+    const dropdown = document.getElementById(dropdownId);
+    if (!dropdown || dropdown.style.display === 'none') return;
+    if (dropdown.dataset.lastQuery && dropdown.dataset.lastQuery !== query) return;
+
+    const seenKeys = new Set();
+    const acceptedPoints = [];
+    let html = '';
+
+    (Array.isArray(data) ? data : []).forEach(item => {
+        if (acceptedPoints.length >= 4) return;
+        const fullName = item.display_name || '';
+        const shortName = fullName.split(',')[0].trim();
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        if (isNaN(lat) || isNaN(lng)) return;
+
+        // Filtro extra por área urbana de Mazatlán
+        if (lat < 23.13 || lat > 23.38 || lng < -106.54 || lng > -106.28) return;
+
+        const title = (item.name && item.name.trim())
+            ? item.name.trim()
+            : (isNaN(shortName) ? shortName : (fullName.split(',')[1]?.trim() || shortName));
+        const nTitle = normalizeSearchText(title);
+        if (!nTitle) return;
+
+        const addr = item.address || {};
+        const zoneKey = normalizeSearchText(addr.neighbourhood || addr.suburb || addr.quarter || '');
+        const dedupKey = `${nTitle}|${zoneKey}`;
+        if (seenKeys.has(dedupKey)) return;
+
+        // Evitar tramos duplicados muy cercanos de la misma avenida/calle
+        if (acceptedPoints.some(p => p.nTitle === nTitle && calculateDistanceMeters(lat, lng, p.lat, p.lng) < 120)) {
+            return;
+        }
+        // Evitar repetir exactamente una parada local ya mostrada a menos de 70 m
+        if (Array.isArray(allPhysicalStopsList) && allPhysicalStopsList.some(s =>
+            normalizeSearchText(s.name) === nTitle && calculateDistanceMeters(lat, lng, s.latitude, s.longitude) < 70
+        )) {
+            return;
+        }
+
+        seenKeys.add(dedupKey);
+        acceptedPoints.push({ nTitle, lat, lng });
+
+        const inferredType = inferOsmStopType(item.class || item.category, item.type);
+        const config = (typeof getStopIconConfig === 'function')
+            ? getStopIconConfig(title, inferredType)
+            : { iconKey: 'parada', bgColor: '#2563eb', category: 'OpenStreetMap' };
+        const color = safeUserColor(config.bgColor, '#2563eb');
+        const badgeText = config.category && config.category !== 'Parada Oficial del Sistema'
+            ? `${config.category} · OSM`
+            : 'OpenStreetMap';
+        const iconMarkup = (typeof renderStopCategorySvg === 'function')
+            ? renderStopCategorySvg(config.iconKey, 15)
+            : `<img src="assets/icons/ui_ubicacion.svg" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
+        const subtitle = formatOsmSubtitle(item);
+
+        const pointObj = { name: title, lat: lat, lng: lng };
+        const actionId = registerSuggestionAction(() => {
+            const encoded = encodeURIComponent(JSON.stringify(pointObj));
+            if (type === 'main') selectColoniaSuggestion(encoded);
+            else selectTripPoint(encoded, type);
+        });
+
+        html += `
+            <div class="search-suggestion-item" data-osm-suggestion="true" onclick="triggerSuggestionAction(${actionId})">
+                <div class="suggestion-icon" style="background: ${color};">
+                    ${iconMarkup}
+                </div>
+                <div class="suggestion-content">
+                    <div class="suggestion-title">${escapeUserHtml(title)}</div>
+                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                        <span class="suggestion-badge" style="background: ${color}15; color: ${color};">${escapeUserHtml(badgeText)}</span>
+                        <span class="suggestion-subtitle" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block;">${escapeUserHtml(subtitle)}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    });
+
+    const placeholder = dropdown.querySelector('[data-empty-placeholder="true"]');
+    if (html !== '') {
+        if (placeholder) placeholder.remove();
+        dropdown.querySelectorAll('.search-suggestion-item[data-osm-suggestion="true"]').forEach(el => el.remove());
+        dropdown.innerHTML += html;
+    } else if (placeholder) {
+        if (type === 'main') {
+            dropdown.style.display = 'none';
+            dropdown.innerHTML = '';
+        } else {
+            placeholder.innerHTML = `No se encontraron colonias, calles ni destinos en Mazatlán para "<b>${escapeUserHtml(query)}</b>"`;
+        }
+    }
+}
 
 async function fetchOSMPlaces(query, dropdownId, type) {
     if (query.length < 3) return;
+    const expanded = expandOsmQuery(query);
+    const cacheKey = normalizeSearchText(expanded);
+
     const prev = _osmRequests.get(dropdownId);
     if (prev && prev.controller) {
         try { prev.controller.abort(); } catch (_) {}
     }
+
+    if (cacheKey && _osmRawPlacesCache.has(cacheKey)) {
+        renderOsmSuggestionsFromData(_osmRawPlacesCache.get(cacheKey), query, dropdownId, type);
+        return;
+    }
+
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const seq = (prev ? prev.seq : 0) + 1;
     _osmRequests.set(dropdownId, { seq, controller });
@@ -1718,7 +2034,6 @@ async function fetchOSMPlaces(query, dropdownId, type) {
         try { controller.abort('timeout'); } catch (_) {}
     }, 6000) : null;
 
-    const expanded = expandOsmQuery(query);
     const params = new URLSearchParams({
         q: `${expanded}, Mazatlán, Sinaloa, México`,
         format: 'jsonv2',
@@ -1735,102 +2050,18 @@ async function fetchOSMPlaces(query, dropdownId, type) {
         const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
         if (timeoutId) clearTimeout(timeoutId);
         const data = await response.json();
+        if (cacheKey && Array.isArray(data)) {
+            if (_osmRawPlacesCache.size >= 60) {
+                const oldestKey = _osmRawPlacesCache.keys().next().value;
+                _osmRawPlacesCache.delete(oldestKey);
+            }
+            _osmRawPlacesCache.set(cacheKey, data);
+        }
 
         const currentReq = _osmRequests.get(dropdownId);
         if (currentReq && currentReq.seq !== seq) return;
 
-        const dropdown = document.getElementById(dropdownId);
-        if (!dropdown || dropdown.style.display === 'none') return;
-
-        const seenKeys = new Set();
-        const acceptedPoints = [];
-        let html = '';
-
-        (Array.isArray(data) ? data : []).forEach(item => {
-            if (acceptedPoints.length >= 4) return;
-            const fullName = item.display_name || '';
-            const shortName = fullName.split(',')[0].trim();
-            const lat = parseFloat(item.lat);
-            const lng = parseFloat(item.lon);
-            if (isNaN(lat) || isNaN(lng)) return;
-
-            // Filtro extra por área urbana de Mazatlán
-            if (lat < 23.13 || lat > 23.38 || lng < -106.54 || lng > -106.28) return;
-
-            const title = (item.name && item.name.trim())
-                ? item.name.trim()
-                : (isNaN(shortName) ? shortName : (fullName.split(',')[1]?.trim() || shortName));
-            const nTitle = normalizeSearchText(title);
-            if (!nTitle) return;
-
-            const addr = item.address || {};
-            const zoneKey = normalizeSearchText(addr.neighbourhood || addr.suburb || addr.quarter || '');
-            const dedupKey = `${nTitle}|${zoneKey}`;
-            if (seenKeys.has(dedupKey)) return;
-
-            // Evitar tramos duplicados muy cercanos de la misma avenida/calle
-            if (acceptedPoints.some(p => p.nTitle === nTitle && calculateDistanceMeters(lat, lng, p.lat, p.lng) < 120)) {
-                return;
-            }
-            // Evitar repetir exactamente una parada local ya mostrada a menos de 70 m
-            if (Array.isArray(allPhysicalStopsList) && allPhysicalStopsList.some(s =>
-                normalizeSearchText(s.name) === nTitle && calculateDistanceMeters(lat, lng, s.latitude, s.longitude) < 70
-            )) {
-                return;
-            }
-
-            seenKeys.add(dedupKey);
-            acceptedPoints.push({ nTitle, lat, lng });
-
-            const inferredType = inferOsmStopType(item.class || item.category, item.type);
-            const config = (typeof getStopIconConfig === 'function')
-                ? getStopIconConfig(title, inferredType)
-                : { iconKey: 'parada', bgColor: '#2563eb', category: 'OpenStreetMap' };
-            const color = safeUserColor(config.bgColor, '#2563eb');
-            const badgeText = config.category && config.category !== 'Parada Oficial del Sistema'
-                ? `${config.category} · OSM`
-                : 'OpenStreetMap';
-            const iconMarkup = (typeof renderStopCategorySvg === 'function')
-                ? renderStopCategorySvg(config.iconKey, 15)
-                : `<img src="assets/icons/ui_ubicacion.svg" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
-            const subtitle = formatOsmSubtitle(item);
-
-            const pointObj = { name: title, lat: lat, lng: lng };
-            const actionId = registerSuggestionAction(() => {
-                const encoded = encodeURIComponent(JSON.stringify(pointObj));
-                if (type === 'main') selectColoniaSuggestion(encoded);
-                else selectTripPoint(encoded, type);
-            });
-
-            html += `
-                <div class="search-suggestion-item" data-osm-suggestion="true" onclick="triggerSuggestionAction(${actionId})">
-                    <div class="suggestion-icon" style="background: ${color};">
-                        ${iconMarkup}
-                    </div>
-                    <div class="suggestion-content">
-                        <div class="suggestion-title">${escapeUserHtml(title)}</div>
-                        <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                            <span class="suggestion-badge" style="background: ${color}15; color: ${color};">${escapeUserHtml(badgeText)}</span>
-                            <span class="suggestion-subtitle" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block;">${escapeUserHtml(subtitle)}</span>
-                        </div>
-                    </div>
-                </div>
-            `;
-        });
-
-        const placeholder = dropdown.querySelector('[data-empty-placeholder="true"]');
-        if (html !== '') {
-            if (placeholder) placeholder.remove();
-            dropdown.querySelectorAll('.search-suggestion-item[data-osm-suggestion="true"]').forEach(el => el.remove());
-            dropdown.innerHTML += html;
-        } else if (placeholder) {
-            if (type === 'main') {
-                dropdown.style.display = 'none';
-                dropdown.innerHTML = '';
-            } else {
-                placeholder.innerHTML = `No se encontraron colonias, calles ni destinos en Mazatlán para "<b>${escapeUserHtml(query)}</b>"`;
-            }
-        }
+        renderOsmSuggestionsFromData(data, query, dropdownId, type);
     } catch (e) {
         if (timeoutId) clearTimeout(timeoutId);
         const aborted = e && e.name === 'AbortError';
@@ -1848,37 +2079,71 @@ async function fetchOSMPlaces(query, dropdownId, type) {
         }
     }
 }
+
+function scheduleOsmPlaceLookup(query, dropdownId, type) {
+    if (query.length < 3) return;
+    if (osmSearchTimeout) clearTimeout(osmSearchTimeout);
+    const cacheKey = normalizeSearchText(expandOsmQuery(query));
+    if (cacheKey && _osmRawPlacesCache.has(cacheKey)) {
+        fetchOSMPlaces(query, dropdownId, type);
+        return;
+    }
+    osmSearchTimeout = setTimeout(() => {
+        fetchOSMPlaces(query, dropdownId, type);
+    }, 350);
+}
 function getRoutesPassingStop(stop, limit = 8) {
     if (!stop || !Array.isArray(allRoutes)) return [];
+    ensureStopPassingCacheFresh();
+
     const normalizedStopName = String(stop.name || '').trim().toLowerCase();
     const hasCoords = stop.latitude != null && stop.longitude != null;
+    const sLat = hasCoords ? Number(stop.latitude) : NaN;
+    const sLng = hasCoords ? Number(stop.longitude) : NaN;
+    const validCoords = hasCoords && Number.isFinite(sLat) && Number.isFinite(sLng);
+    const stopIdNum = stop.id != null ? Number(stop.id) : null;
+    const cacheKey = `${stopIdNum != null && Number.isFinite(stopIdNum) ? stopIdNum : 'x'}|${normalizedStopName}|${validCoords ? sLat.toFixed(5) : ''}|${validCoords ? sLng.toFixed(5) : ''}`;
+
+    const cached = _stopPassingCacheState.map.get(cacheKey);
+    if (cached) {
+        return cached.slice(0, limit);
+    }
+
+    const routeEntries = ensureRouteSearchIndex();
     const matched = [];
     const seenIds = new Set();
 
-    allRoutes.forEach(r => {
-        if (!r || r.id == null || seenIds.has(Number(r.id))) return;
-        const linked = Array.isArray(r.stopsList) && r.stopsList.some(rs => {
-            const st = rs.stop || rs;
-            if (!st) return false;
-            if (stop.id != null && st.id != null && Number(st.id) === Number(stop.id)) return true;
-            return normalizedStopName && String(st.name || '').trim().toLowerCase() === normalizedStopName;
-        });
+    for (let i = 0; i < routeEntries.length; i++) {
+        const entry = routeEntries[i];
+        const r = entry.route;
+        if (!r || r.id == null) continue;
+        const rId = Number(r.id);
+        if (seenIds.has(rId)) continue;
+
+        const linked =
+            (stopIdNum != null && Number.isFinite(stopIdNum) && entry.linkedStopIds.has(stopIdNum)) ||
+            (normalizedStopName && entry.linkedStopNames.has(normalizedStopName));
+
         let nearTrace = false;
-        if (!linked && hasCoords && Array.isArray(r.coordinatesList) && r.coordinatesList.length > 1) {
-            nearTrace = getMinDistanceToRouteMeters(r, Number(stop.latitude), Number(stop.longitude)) <= 90;
+        if (!linked && validCoords && Array.isArray(r.coordinatesList) && r.coordinatesList.length > 1) {
+            const b = entry.bbox;
+            if (!b || (sLat >= b.minLat && sLat <= b.maxLat && sLng >= b.minLng && sLng <= b.maxLng)) {
+                nearTrace = getMinDistanceToRouteMeters(r, sLat, sLng) <= 90;
+            }
         }
         if (linked || nearTrace) {
-            seenIds.add(Number(r.id));
+            seenIds.add(rId);
             matched.push({
-                id: Number(r.id),
+                id: rId,
                 name: String(r.name || '').trim(),
                 color: safeUserColor(r.color, '#E63E21'),
                 priority: linked ? 0 : 1
             });
         }
-    });
+    }
 
     matched.sort((a, b) => (a.priority - b.priority) || compareRoutesAlphabetically(a, b));
+    _stopPassingCacheState.map.set(cacheKey, matched);
     return matched.slice(0, limit);
 }
 
@@ -2010,19 +2275,41 @@ window.selectRouteFromStopPopup = selectRouteFromStopPopup;
 window.setTripPointFromStop = setTripPointFromStop;
 window.findNearbyRoutesFromGps = findNearbyRoutesFromGps;
 
-function getRankedStopSuggestions(query, limit = 8) {
-    if (typeof allPhysicalStopsList === 'undefined' || !Array.isArray(allPhysicalStopsList)) return [];
+function getRankedStopSuggestions(query, limit = 8, options = {}) {
+    const includePassingRoutes = options.includePassingRoutes !== false;
+    const stopMetas = ensureStopSearchMeta();
+    if (stopMetas.length === 0) return [];
+
+    const querySpec = prepareSearchQuerySpec(query);
+    if (!querySpec.nQuery) return [];
+
+    const routesVer = `${Array.isArray(allRoutes) ? allRoutes.length : 0}`;
     const results = [];
-    for (const stop of allPhysicalStopsList) {
-        const config = (typeof getStopIconConfig === 'function')
-            ? getStopIconConfig(stop.name, stop.type)
-            : { iconKey: 'parada', iconUrl: 'assets/icons/pin_parada.svg', bgColor: '#475569', category: 'Destino' };
-        const passingRoutes = getPassingRouteNamesForStop(stop);
-        const extra = `${stop.address || ''} ${stop.type || ''} ${config.category || ''} ${passingRoutes.join(' ')}`;
-        let score = scoreTextMatch(query, stop.name, extra);
+
+    for (let i = 0; i < stopMetas.length; i++) {
+        const meta = stopMetas[i];
+        const stop = meta.stop;
+        let passingRoutes = [];
+        let precomputed = meta.baseEntry;
+
+        if (includePassingRoutes) {
+            passingRoutes = getPassingRouteNamesForStop(stop);
+            if (passingRoutes.length > 0) {
+                if (!meta.withRoutesEntry || meta.routesSig !== routesVer) {
+                    meta.withRoutesEntry = buildPrecomputedSearchEntry(
+                        stop.name,
+                        `${stop.address || ''} ${stop.type || ''} ${meta.config.category || ''} ${passingRoutes.join(' ')}`
+                    );
+                    meta.routesSig = routesVer;
+                }
+                precomputed = meta.withRoutesEntry;
+            }
+        }
+
+        let score = scoreTextMatch(querySpec, null, null, precomputed);
         if (score > 0) {
             if (passingRoutes.length > 0) score += 6;
-            results.push({ stop, config, passingRoutes, score });
+            results.push({ stop, config: meta.config, passingRoutes, score });
         }
     }
     results.sort((a, b) => b.score - a.score);
@@ -2041,16 +2328,19 @@ function renderSearchSuggestions(q) {
     
     let html = '';
     let matchesCount = 0;
+    const querySpec = prepareSearchQuerySpec(query);
+    const routeEntries = ensureRouteSearchIndex();
+    const isEnMode = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+    const badgeText = isEnMode ? 'Route' : 'Ruta';
     
     // 1. Buscar y rankear Rutas + Paradas combinadas por relevancia
     const combinedEntries = [];
 
-    allRoutes.forEach(r => {
-        const localizedDesc = formatLocalizedRouteDescription(r.description || '');
-        const s = scoreTextMatch(query, r.name, `${r.description || ''} ${localizedDesc}`);
+    routeEntries.forEach(entry => {
+        const r = entry.route;
+        const s = scoreTextMatch(querySpec, null, null, entry.mainOnly);
         if (s > 0) {
             const safeColor = safeUserColor(r.color, '#E63E21');
-            const badgeText = (window.DonRuteroI18n && window.DonRuteroI18n.isEn()) ? 'Route' : 'Ruta';
             combinedEntries.push({
                 score: s + 8,
                 sortName: String(r.name || '').trim(),
@@ -2063,7 +2353,7 @@ function renderSearchSuggestions(q) {
                             <div class="suggestion-title">${escapeUserHtml(r.name)}</div>
                             <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
                                 <span class="suggestion-badge" style="background: ${safeColor}15; color: ${safeColor};">${badgeText}</span>
-                                <span class="suggestion-subtitle">${escapeUserHtml(formatLocalizedRouteDescription(r.description || 'Ruta de autobús urbano en Mazatlán'))}</span>
+                                <span class="suggestion-subtitle">${escapeUserHtml(entry.localizedDesc || 'Ruta de autobús urbano en Mazatlán')}</span>
                             </div>
                         </div>
                     </div>
@@ -2072,7 +2362,7 @@ function renderSearchSuggestions(q) {
         }
     });
 
-    const rankedStops = getRankedStopSuggestions(query, 8);
+    const rankedStops = getRankedStopSuggestions(querySpec, 8, { includePassingRoutes: true });
     rankedStops.forEach(({ stop, config, passingRoutes, score }) => {
         const safeBg = safeUserColor(config.bgColor);
         const subtitleText = passingRoutes.length > 0
@@ -2123,16 +2413,12 @@ function renderSearchSuggestions(q) {
         `;
     }
     
+    dropdown.dataset.lastQuery = query;
     dropdown.innerHTML = html;
     dropdown.style.display = 'block';
 
-    // Disparar búsqueda asíncrona a OpenStreetMap (con debounce)
-    if (query.length >= 3) {
-        if (osmSearchTimeout) clearTimeout(osmSearchTimeout);
-        osmSearchTimeout = setTimeout(() => {
-            fetchOSMPlaces(query, 'search-suggestions', 'main');
-        }, 500);
-    }
+    // Disparar búsqueda asíncrona a OpenStreetMap (con caché instantánea o debounce)
+    scheduleOsmPlaceLookup(query, 'search-suggestions', 'main');
 }
 
 function selectRouteSuggestion(routeId) {
@@ -2588,9 +2874,10 @@ function setupTripPlannerListeners() {
     const btnPickDestMap = document.getElementById('btn-pick-dest-map');
     
     if (origInput) {
-        origInput.addEventListener('input', (e) => {
-            selectedOrigin = null;
-            renderTripSuggestions(e.target.value, 'origin-suggestions', 'origin');
+        attachDebouncedInputListener(origInput, {
+            onImmediate: () => { selectedOrigin = null; },
+            onEmpty: () => renderTripSuggestions('', 'origin-suggestions', 'origin'),
+            onDebounced: (val) => renderTripSuggestions(val, 'origin-suggestions', 'origin')
         });
         origInput.addEventListener('focus', () => {
             if (isMobileViewport()) setMobileSheetState('full');
@@ -2598,10 +2885,13 @@ function setupTripPlannerListeners() {
         });
     }
     if (destInput) {
-        destInput.addEventListener('input', (e) => {
-            selectedDestination = null;
-            updateActiveTouristChip(null);
-            renderTripSuggestions(e.target.value, 'destination-suggestions', 'destination');
+        attachDebouncedInputListener(destInput, {
+            onImmediate: () => {
+                selectedDestination = null;
+                updateActiveTouristChip(null);
+            },
+            onEmpty: () => renderTripSuggestions('', 'destination-suggestions', 'destination'),
+            onDebounced: (val) => renderTripSuggestions(val, 'destination-suggestions', 'destination')
         });
         destInput.addEventListener('focus', () => {
             if (isMobileViewport()) setMobileSheetState('full');
@@ -2741,7 +3031,7 @@ function renderTripSuggestions(q, dropdownId, type) {
     if (query.length < 1) { dropdown.style.display = 'none'; return; }
     
     let html = '';
-    const rankedStops = getRankedStopSuggestions(query, 6);
+    const rankedStops = getRankedStopSuggestions(query, 6, { includePassingRoutes: false });
     rankedStops.forEach(({ stop, config }) => {
         const safeBg = safeUserColor(config.bgColor);
         const pointObj = { name: stop.name, lat: stop.latitude, lng: stop.longitude };
@@ -2768,16 +3058,12 @@ function renderTripSuggestions(q, dropdownId, type) {
     if (rankedStops.length === 0) {
         html = `<div data-empty-placeholder="true" style="padding: 12px; text-align: center; color: var(--text-muted); font-size: 0.8rem;">Buscando en lugares cercanos de Mazatlán para "${escapeUserHtml(q)}"...</div>`;
     }
+    dropdown.dataset.lastQuery = query;
     dropdown.innerHTML = html;
     dropdown.style.display = 'block';
 
-    // Disparar búsqueda asíncrona a OpenStreetMap (con debounce)
-    if (query.length >= 3) {
-        if (osmSearchTimeout) clearTimeout(osmSearchTimeout);
-        osmSearchTimeout = setTimeout(() => {
-            fetchOSMPlaces(query, dropdownId, type);
-        }, 500);
-    }
+    // Disparar búsqueda asíncrona a OpenStreetMap (con caché instantánea o debounce)
+    scheduleOsmPlaceLookup(query, dropdownId, type);
 }
 
 function selectTripPoint(objStr, type) {
@@ -4151,15 +4437,18 @@ function setupEventListeners() {
         clearSearchBtn.addEventListener('click', () => clearSearchedLocation());
     }
     if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-            window.currentSearchLocation = null;
-            if (!e.target.value.trim() && window._tempColoniaMarker && mapInstance) {
-                mapInstance.removeLayer(window._tempColoniaMarker);
-                window._tempColoniaMarker = null;
-                if (typeof clearSearchRadiusCircle === 'function') clearSearchRadiusCircle();
-            }
-            updateClearSearchBtn();
-            filterRoutes(e.target.value);
+        attachDebouncedInputListener(searchInput, {
+            onImmediate: (val) => {
+                window.currentSearchLocation = null;
+                if (!val.trim() && window._tempColoniaMarker && mapInstance) {
+                    mapInstance.removeLayer(window._tempColoniaMarker);
+                    window._tempColoniaMarker = null;
+                    if (typeof clearSearchRadiusCircle === 'function') clearSearchRadiusCircle();
+                }
+                updateClearSearchBtn();
+            },
+            onEmpty: () => filterRoutes(''),
+            onDebounced: (val) => filterRoutes(val)
         });
         searchInput.addEventListener('focus', () => {
             if (isMobileViewport()) setMobileSheetState('full');
