@@ -200,6 +200,10 @@
                             <span data-i18n="routes_title">Rutas</span>
                         </span>
                         <div class="section-header-controls">
+                            <button id="btn-routes-nearby-gps" type="button" class="compare-mode-btn nearby-gps-btn" onclick="findNearbyRoutesFromGps()" title="Centrar en tu ubicación y ver rutas cercanas (500 m)" data-i18n-title="routes_nearby_title">
+                                <img src="assets/icons/ui_ubicacion.svg" alt="" style="width:13px;height:13px;">
+                                <span data-i18n="routes_nearby_btn">Cerca de mí</span>
+                            </button>
                             <button id="btn-toggle-compare-mode" type="button" class="compare-mode-btn" title="Ver 2 o 3 rutas a la vez en el mapa para comparar cruces" data-i18n-title="compare_btn_title">
                                 <span data-i18n="compare_btn">Comparar</span>
                             </button>
@@ -467,6 +471,8 @@
             <div id="traffic-legend-source" class="traffic-legend-source"></div>
             <div class="traffic-legend-hint" data-i18n="traffic_tap_hint">Toca un ícono vial para ver qué pasa</div>
         </div>
+
+        <div id="map-route-legend" class="map-route-legend" style="display: none;" role="region" aria-label="Leyenda de rutas activas"></div>
 
         <!-- ========== FAB GEOLOCALIZACIÓN ========== -->
         <button id="fab-location" class="fab-location" title="Mi ubicación" data-i18n-title="fab_location_title">

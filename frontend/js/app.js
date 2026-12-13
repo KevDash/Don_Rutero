@@ -893,6 +893,16 @@ function showDetailPanel(route, routeStops, proximityInfo = null, coords = null)
     if (routeCoords.length > 0) {
         metaContainer.innerHTML += `<span class="route-meta-tag verified-badge" title="${escapeUserHtml(tUi('detail_verified_title'))}"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><polyline points="20 6 9 17 4 12"></polyline></svg>${escapeUserHtml(tUi('detail_verified_badge'))}</span>`;
     }
+    let detailScheduleNote = document.getElementById('detail-schedule-footnote');
+    if (!detailScheduleNote && metaContainer && metaContainer.parentNode) {
+        detailScheduleNote = document.createElement('p');
+        detailScheduleNote.id = 'detail-schedule-footnote';
+        detailScheduleNote.className = 'detail-schedule-note';
+        metaContainer.parentNode.insertBefore(detailScheduleNote, metaContainer.nextSibling);
+    }
+    if (detailScheduleNote) {
+        detailScheduleNote.textContent = tUi('detail_schedule_note');
+    }
 
     // Timeline
     const timeline = document.getElementById('detail-stops-timeline');
@@ -1838,11 +1848,167 @@ async function fetchOSMPlaces(query, dropdownId, type) {
         }
     }
 }
-function getPassingRouteNamesForStop(stop) {
-    return allRoutes
-        .filter(r => r.stopsList && r.stopsList.some(rs => (rs.stop || rs).id === stop.id || (rs.stop || rs).name === stop.name))
-        .map(r => r.name);
+function getRoutesPassingStop(stop, limit = 8) {
+    if (!stop || !Array.isArray(allRoutes)) return [];
+    const normalizedStopName = String(stop.name || '').trim().toLowerCase();
+    const hasCoords = stop.latitude != null && stop.longitude != null;
+    const matched = [];
+    const seenIds = new Set();
+
+    allRoutes.forEach(r => {
+        if (!r || r.id == null || seenIds.has(Number(r.id))) return;
+        const linked = Array.isArray(r.stopsList) && r.stopsList.some(rs => {
+            const st = rs.stop || rs;
+            if (!st) return false;
+            if (stop.id != null && st.id != null && Number(st.id) === Number(stop.id)) return true;
+            return normalizedStopName && String(st.name || '').trim().toLowerCase() === normalizedStopName;
+        });
+        let nearTrace = false;
+        if (!linked && hasCoords && Array.isArray(r.coordinatesList) && r.coordinatesList.length > 1) {
+            nearTrace = getMinDistanceToRouteMeters(r, Number(stop.latitude), Number(stop.longitude)) <= 90;
+        }
+        if (linked || nearTrace) {
+            seenIds.add(Number(r.id));
+            matched.push({
+                id: Number(r.id),
+                name: String(r.name || '').trim(),
+                color: safeUserColor(r.color, '#E63E21'),
+                priority: linked ? 0 : 1
+            });
+        }
+    });
+
+    matched.sort((a, b) => (a.priority - b.priority) || compareRoutesAlphabetically(a, b));
+    return matched.slice(0, limit);
 }
+
+function getPassingRouteNamesForStop(stop) {
+    return getRoutesPassingStop(stop, 12).map(r => r.name);
+}
+
+function selectRouteFromStopPopup(routeId) {
+    const id = Number(routeId);
+    if (!Number.isFinite(id)) return;
+    if (mapInstance && typeof mapInstance.closePopup === 'function') mapInstance.closePopup();
+    if (typeof currentFilter !== 'undefined' && currentFilter === 'guias') {
+        currentFilter = 'all';
+        document.querySelectorAll('#filter-pills-list .pill').forEach(p => {
+            p.classList.toggle('active', p.dataset.filter === 'all');
+        });
+    }
+    switchSidebarMode('rutas');
+    selectRoute(id);
+}
+
+function setTripPointFromStop(stopId, role, lat, lng, fallbackName) {
+    let stopObj = null;
+    if (stopId != null && Array.isArray(allPhysicalStopsList)) {
+        stopObj = allPhysicalStopsList.find(s => Number(s.id) === Number(stopId)) || null;
+    }
+    const point = {
+        lat: Number(stopObj ? stopObj.latitude : lat),
+        lng: Number(stopObj ? stopObj.longitude : lng),
+        name: (stopObj && stopObj.name) ? stopObj.name : (fallbackName || 'Parada seleccionada')
+    };
+    if (!isFinite(point.lat) || !isFinite(point.lng)) return;
+
+    if (mapInstance && typeof mapInstance.closePopup === 'function') mapInstance.closePopup();
+    switchSidebarMode('planificador');
+
+    if (role === 'origin') {
+        selectedOrigin = point;
+        const oIn = document.getElementById('origin-input');
+        if (oIn) oIn.value = point.name;
+        const oSug = document.getElementById('origin-suggestions');
+        if (oSug) oSug.style.display = 'none';
+    } else {
+        selectedDestination = point;
+        const dIn = document.getElementById('destination-input');
+        if (dIn) dIn.value = point.name;
+        const dSug = document.getElementById('destination-suggestions');
+        if (dSug) dSug.style.display = 'none';
+    }
+
+    if (selectedOrigin && selectedDestination) {
+        calculateTripRoute({ autoSelectFirst: true });
+    } else {
+        if (mapInstance) mapInstance.setView([point.lat, point.lng], 15, { animate: true });
+        const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+        showToast(role === 'origin'
+            ? (isEn ? `Origin set: ${point.name}` : `Origen fijado: ${point.name}`)
+            : (isEn ? `Destination set: ${point.name}` : `Destino fijado: ${point.name}`));
+    }
+}
+
+async function findNearbyRoutesFromGps() {
+    const btn = document.getElementById('btn-routes-nearby-gps');
+    if (btn && btn.dataset.loading === '1') return;
+    const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
+
+    if (!navigator.geolocation) {
+        showToast(isEn ? 'Your browser does not support GPS geolocation.' : 'Tu navegador no soporta ubicación GPS.', 'error');
+        return;
+    }
+
+    if (btn) {
+        btn.dataset.loading = '1';
+        btn.style.opacity = '0.55';
+    }
+    showToast(isEn ? 'Getting your GPS location...' : 'Obteniendo tu ubicación GPS...');
+
+    try {
+        const pos = await getReliableCurrentPosition();
+        const { latitude, longitude } = pos.coords;
+
+        if (currentFilter === 'guias') {
+            currentFilter = 'all';
+            document.querySelectorAll('#filter-pills-list .pill').forEach(p => {
+                p.classList.toggle('active', p.dataset.filter === 'all');
+            });
+        }
+        currentSearch = '';
+        const searchInput = document.getElementById('search-input');
+        if (searchInput) searchInput.value = '';
+        const clearBtn = document.getElementById('btn-clear-search');
+        if (clearBtn) clearBtn.style.display = 'none';
+
+        window.nearbySearchRadiusMeters = 500;
+        window.currentSearchLocation = {
+            lat: latitude,
+            lng: longitude,
+            name: isEn ? 'your GPS location' : 'tu ubicación GPS'
+        };
+
+        if (mapInstance) {
+            if (window._tempColoniaMarker) mapInstance.removeLayer(window._tempColoniaMarker);
+            window._tempColoniaMarker = L.marker([latitude, longitude], {
+                zIndexOffset: 1120,
+                icon: createTeardropPinIcon('#1D3557', 'Tú')
+            }).addTo(mapInstance)
+              .bindPopup(`<b>${isEn ? 'Your GPS location' : 'Tu ubicación actual'}</b>`);
+            drawSearchRadiusCircle(latitude, longitude, 500);
+            mapInstance.setView([latitude, longitude], 15, { animate: true });
+        }
+
+        updateRouteDisplay();
+        if (isMobileViewport()) setMobileSheetState('half');
+    } catch (err) {
+        const denied = err && err.code === 1;
+        showToast(denied
+            ? (isEn ? 'Location permission denied. Enable GPS to filter nearby routes.' : 'Permiso de ubicación denegado. Activa el GPS para ver rutas cercanas.')
+            : (isEn ? 'Could not get a GPS fix right now.' : 'No se pudo obtener tu ubicación GPS en este momento.'), 'error');
+    } finally {
+        if (btn) {
+            btn.dataset.loading = '0';
+            btn.style.opacity = '';
+        }
+    }
+}
+
+window.getRoutesPassingStop = getRoutesPassingStop;
+window.selectRouteFromStopPopup = selectRouteFromStopPopup;
+window.setTripPointFromStop = setTripPointFromStop;
+window.findNearbyRoutesFromGps = findNearbyRoutesFromGps;
 
 function getRankedStopSuggestions(query, limit = 8) {
     if (typeof allPhysicalStopsList === 'undefined' || !Array.isArray(allPhysicalStopsList)) return [];
@@ -3131,7 +3297,7 @@ function enrichRawTripResults(rawPayload, origin) {
     };
 }
 
-async function calculateTripRoute() {
+async function calculateTripRoute(options = {}) {
     const container = document.getElementById('trip-results-container');
     if (!container) return;
 
@@ -3160,7 +3326,7 @@ async function calculateTripRoute() {
     const enriched = enrichRawTripResults(rawPayload, originSnap);
     window._tripRawCandidates = enriched.candidates;
     window._tripMeta = enriched.meta;
-    renderCalculatedTripResults();
+    renderCalculatedTripResults({ autoSelectFirst: Boolean(options.autoSelectFirst) });
 }
 
 function getSortedTripOptions(candidates, sortMode) {
@@ -3184,7 +3350,7 @@ function getSortedTripOptions(candidates, sortMode) {
     return arr.sort((a, b) => (a.score || 0) - (b.score || 0));
 }
 
-function renderCalculatedTripResults() {
+function renderCalculatedTripResults(options = {}) {
     const container = document.getElementById('trip-results-container');
     if (!container) return;
 
@@ -3390,6 +3556,13 @@ function renderCalculatedTripResults() {
     });
 
     container.innerHTML = html;
+
+    if (options.autoSelectFirst && !hideBusesForWalk && sorted.length > 0) {
+        const firstCard = container.querySelector('.trip-card');
+        if (firstCard) {
+            toggleTripCard(firstCard, 0);
+        }
+    }
 }
 
 function toggleTripCard(cardEl, optionIdx) {
@@ -3617,6 +3790,13 @@ function viewTripOptionOnMap(opt) {
         ? getResponsiveFitBoundsOptions(70, { maxZoom: 15 })
         : { padding: [70, 70], maxZoom: 15 };
     mapInstance.fitBounds(L.latLngBounds(points), tripFitOpts);
+
+    if (opt.type === 'transfer' && opt.routeA && opt.routeB && typeof setMapRouteLegend === 'function') {
+        setMapRouteLegend(tUi('legend_transfer_title'), [
+            { routeId: opt.routeA.id, name: opt.routeA.name, color: opt.routeA.color },
+            { routeId: opt.routeB.id, name: opt.routeB.name, color: opt.routeB.color }
+        ]);
+    }
 
     const toastText = opt.type === 'transfer'
         ? `Viaje con transbordo: ${opt.routeA.name} → ${opt.routeB.name}`
@@ -4914,26 +5094,162 @@ function setupEventListeners() {
 // ----------------------------------------------------------
 // LÓGICA DEL MENÚ PRINCIPAL Y MODALES INFORMATIVOS
 // ----------------------------------------------------------
+const MODAL_SVG_ICONS = {
+    guia_app: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.3" y1="15.3" x2="20" y2="20"/></svg>',
+    faq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 2-2.5 3.5"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor"/></svg>',
+    transporte_mzt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="10" rx="2"/><path d="M17 10h3l1.5 2.5V16H17"/><circle cx="7.5" cy="18" r="1.7"/><circle cx="17.5" cy="18" r="1.7"/></svg>',
+    acerca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.5 7-12a7 7 0 10-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.3"/></svg>',
+    terminos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    privacidad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    legal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+};
+
+function renderHowToUseModalHtml(isEn) {
+    if (isEn) {
+        return `
+            <div class="howto-steps-grid">
+                <div class="howto-step-card">
+                    <span class="howto-step-num">1</span>
+                    <strong>Find a route or stop</strong>
+                    <p>Search by neighborhood, place, or tap any stop on the map to see passing buses.</p>
+                </div>
+                <div class="howto-step-card">
+                    <span class="howto-step-num">2</span>
+                    <strong>Plan "How to Go"</strong>
+                    <p>Set origin &amp; destination to get direct buses or 1-transfer routes with exact fares.</p>
+                </div>
+                <div class="howto-step-card">
+                    <span class="howto-step-num">3</span>
+                    <strong>Board right &amp; track</strong>
+                    <p>Check whether to stay or cross the street, and turn on "Track onboard" alerts.</p>
+                </div>
+            </div>
+            <details class="faq-accordion" open>
+                <summary>Route tools: Favorites, Compare &amp; Guides</summary>
+                <div class="faq-accordion-body">Use the star to save favorite routes locally (no account required), toggle <strong>Compare</strong> to view up to 3 routes and transfer corners (⇄), or browse <strong>Guides</strong> for tourist corridors.</div>
+            </details>
+            <details class="faq-accordion">
+                <summary>Live Community Pulse &amp; Road Alerts</summary>
+                <div class="faq-accordion-body">Inside a route card, tap <strong>"Just saw one!"</strong> so nearby riders know a bus passed (visible for 15 min). Use the top bell icon to report street closures or check live traffic conditions.</div>
+            </details>
+        `;
+    }
+    return `
+        <div class="howto-steps-grid">
+            <div class="howto-step-card">
+                <span class="howto-step-num">1</span>
+                <strong>Busca ruta o parada</strong>
+                <p>Escribe tu colonia o lugar, toca "Cerca de mí" o pulsa una parada en el mapa.</p>
+            </div>
+            <div class="howto-step-card">
+                <span class="howto-step-num">2</span>
+                <strong>Usa "¿Cómo Llego?"</strong>
+                <p>Elige origen y destino para ver rutas directas o con transbordo, caminata y tarifa.</p>
+            </div>
+            <div class="howto-step-card">
+                <span class="howto-step-num">3</span>
+                <strong>Sube bien y no te pases</strong>
+                <p>Sigue las flechas de sentido (si quedas enfrente o de tu lado) y activa "Voy a bordo".</p>
+            </div>
+        </div>
+        <details class="faq-accordion" open>
+            <summary>Favoritas, Comparador y Guías rápidas</summary>
+            <div class="faq-accordion-body">Guarda rutas en <strong>Favoritas</strong> directo en tu navegador (sin iniciar sesión), compara hasta 3 rutas a la vez para ver cruces (⇄) o abre el filtro <strong>Guías</strong> para traslados turísticos claros.</div>
+        </details>
+        <details class="faq-accordion">
+            <summary>Pulso en vivo ("¡Vi pasar uno!" y Avisos)</summary>
+            <div class="faq-accordion-body">En el detalle de cualquier camión puedes tocar <strong>"¡Vi pasar uno!"</strong> para avisar a otros pasajeros (dura 15 min). En la campana de <strong>Avisos</strong> puedes reportar cierres o desvíos: con 3 reportes similares se publica la alerta en el mapa.</div>
+        </details>
+    `;
+}
+
+function renderFaqModalHtml(isEn, rCount, sCount) {
+    if (isEn) {
+        return `
+            <div class="faq-group-title">Routes, Fares &amp; Hours</div>
+            <details class="faq-accordion" open>
+                <summary>How many routes &amp; stops are mapped?</summary>
+                <div class="faq-accordion-body">We cover <strong>${rCount} bus routes</strong> traced street by street and <strong>${sCount}+ verified stops</strong> across Downtown, Malecón, Golden Zone, Marina, Cerritos and neighborhoods.</div>
+            </details>
+            <details class="faq-accordion">
+                <summary>How much is the bus fare in Mazatlán?</summary>
+                <div class="faq-accordion-body">Regular cash fare ranges between <strong>$13.00 and $16.00 MXN</strong> (A/C green Alianza buses are usually $15–$16 MXN). Paid in cash directly to the driver—carry small bills or coins!</div>
+            </details>
+            <details class="faq-accordion">
+                <summary>What are bus operating hours?</summary>
+                <div class="faq-accordion-body">Most routes start around 5:30 AM and make their last runs between 9:30 PM and 10:30 PM (~8–20 min approx.). On Sundays and holidays, buses may run less frequently or end earlier.</div>
+            </details>
+
+            <div class="faq-group-title">Planner, Traffic &amp; Transfers</div>
+            <details class="faq-accordion">
+                <summary>What if there is no direct bus?</summary>
+                <div class="faq-accordion-body">In <strong>How to Go</strong>, Don Rutero also finds 1-transfer options and shows exactly where to get off, whether to cross the street, and which second bus to board.</div>
+            </details>
+            <details class="faq-accordion">
+                <summary>How does the live traffic layer work?</summary>
+                <div class="faq-accordion-body">Tap <strong>Traffic</strong> on the map to see real-time corridor flow (Smooth, Moderate, Slow) and road closures/incidents from TomTom Traffic plus rider reports.</div>
+            </details>
+
+            <div class="faq-group-title">Accounts &amp; Privacy</div>
+            <details class="faq-accordion">
+                <summary>Do I need an account to save favorites or plan trips?</summary>
+                <div class="faq-accordion-body">No account needed! Favorites, trip planning, live GPS tracking, and guides all work without signing in. Google Sign-In is completely optional.</div>
+            </details>
+        `;
+    }
+    return `
+        <div class="faq-group-title">Rutas, Tarifas y Horarios</div>
+        <details class="faq-accordion" open>
+            <summary>¿Cuántas rutas y paradas tiene Don Rutero?</summary>
+            <div class="faq-accordion-body">Contamos con <strong>${rCount} rutas trazadas calle por calle</strong> y más de <strong>${sCount} paradas verificadas</strong> en colonias, Centro, Zona Dorada, Marina y Cerritos de Mazatlán.</div>
+        </details>
+        <details class="faq-accordion">
+            <summary>¿Cuánto cuesta el pasaje?</summary>
+            <div class="faq-accordion-body">Tarifa general: entre <strong>$13.00 y $16.00 MXN</strong> según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: <strong>$3.50 MXN</strong> con credencial vigente o TIIE.</div>
+        </details>
+        <details class="faq-accordion">
+            <summary>¿A qué hora pasan los camiones?</summary>
+            <div class="faq-accordion-body">La mayoría inicia alrededor de las ~5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos. En domingos o días festivos pueden espaciarse o terminar antes.</div>
+        </details>
+
+        <div class="faq-group-title">Planificador y Tráfico en vivo</div>
+        <details class="faq-accordion">
+            <summary>¿Qué hago si no hay un camión directo?</summary>
+            <div class="faq-accordion-body">En <strong>¿Cómo Llego?</strong> el planificador calcula combinaciones con 1 transbordo e indica exactamente dónde bajar, si cruzar la calle y qué segundo camión tomar.</div>
+        </details>
+        <details class="faq-accordion">
+            <summary>¿Cómo funcionan el tráfico en vivo, "¡Vi pasar uno!" y Avisos?</summary>
+            <div class="faq-accordion-body">Activa <strong>Tráfico</strong> en el mapa para ver flujo e incidentes de TomTom y reportes GPS. Además, toca <strong>"¡Vi pasar uno!"</strong> en un camión (dura 15 min) o reporta bloqueos en la campana de Avisos (3 reportes similares activan alerta pública; 2 confirmaciones la retiran).</div>
+        </details>
+
+        <div class="faq-group-title">Cuenta y Uso sin registro</div>
+        <details class="faq-accordion">
+            <summary>¿Necesito iniciar sesión para guardar favoritas o usar la app?</summary>
+            <div class="faq-accordion-body">No. Todas las rutas, paradas, Favoritas locales, Guías, el planificador y "Voy a bordo" funcionan gratis y sin cuenta. Iniciar sesión con Google es opcional en un clic.</div>
+        </details>
+    `;
+}
+
 const menuContentData = {
     'guia_app': {
         title: '¿Cómo usar Don Rutero?',
         icon: 'assets/icons/ui_buscar.svg',
-        body: '1. Explorar rutas, Guías y tarifas:\nBusca por nombre, colonia, hospital o plaza, o usa los filtros rápidos (Todas, Favoritas, Turístico, Guías, Centro y Frecuentes). Con el selector Normal / Estudiante cambias al instante el precio mostrado en cada ruta.\n\n2. Detalle de ruta, sentido, QR y WhatsApp:\nToca cualquier ruta para ver su trazado calle por calle con flechas de dirección, tarifa, frecuencia estimada, lista de paradas, código QR, botón de Favoritas y Compartir.\n\n3. Planificador "¿Cómo Llego?" y atajos:\nDefine tu origen (con GPS, búsqueda o tocando el mapa) y tu destino o un lugar clave sugerido. También puedes guardar tus atajos rápidos (Casa, Chamba, Escuela) e invertir origen/destino con un toque. Don Rutero calcula opciones directas o con transbordo, caminata, tiempos estimados según el tráfico actual y el modo "Voy a bordo" con aviso de bajada.\n\n4. Pulso comunitario en vivo ("¡Vi pasar uno!" y Alertas):\n• En el detalle de una ruta puedes pulsar "¡Vi pasar uno!" para avisar a otros pasajeros en qué zona va el camión (visible 15 min).\n• Desde el ícono de la campana (Avisos) puedes reportar bloqueos, choques, obras, inundaciones, desvíos, tráfico lento u otros incidentes en tu avenida o colonia. Cuando 3 reportes similares coinciden en la zona, Don Rutero publica la alerta automática; con 2 confirmaciones de "Ya está todo bien" / "Ya está libre", se retira.\n\n5. Cuenta con Google y reportes de catálogo:\nEl inicio de sesión con Google es opcional y en un clic (puedes cambiar tu nombre de usuario o eliminar tu cuenta desde tu perfil). Si falta una ruta o parada, avísanos en "Reportar o Sugerir ruta".'
+        body: ''
     },
     'faq': {
         title: 'Preguntas Frecuentes (FAQ)',
         icon: 'assets/icons/ui_campana.svg',
-        body: '• ¿Cuántas rutas tiene Don Rutero?\nContamos con 38 rutas trazadas calle por calle y más de 545 paradas verificadas en colonias, Centro, Zona Dorada, Cerritos y vialidades principales de Mazatlán.\n\n• ¿Cuánto cuesta el pasaje?\nTarifa general: entre $13.00 y $16.00 MXN según la ruta o unidad (tradicional o con aire acondicionado). Tarifa estudiantil: $3.50 MXN presentando credencial vigente o TIIE. Puedes alternar entre Normal y Estudiante directo en la app.\n\n• ¿Qué hago si no hay un camión directo?\nEn la pestaña "¿Cómo Llego?" el planificador busca también combinaciones con transbordo e indica exactamente en qué parada bajar y abordar el segundo camión.\n\n• ¿Cómo funciona la capa de tráfico y los tiempos estimados?\nPuedes activar el botón "Tráfico" sobre el mapa para ver el flujo en las principales avenidas de Mazatlán (fluido, moderado o lento) y ajustar los minutos estimados del viaje.\n\n• ¿Para qué sirve "¡Vi pasar uno!"?\nSi acabas de ver pasar un camión, tócalo en el detalle de la ruta. Queda marcado en el mapa durante 15 minutos con distancia aproximada respecto a tu parada.\n\n• ¿Cómo funcionan los reportes de bloqueos e incidentes ("3 similares = Alerta")?\nEn la campana de Avisos puedes reportar bloqueos, accidentes, obras, inundaciones, desvíos o escribir otro incidente y su avenida o colonia. Para evitar falsas alarmas, la alerta pública solo se activa cuando 3 usuarios coinciden en el mismo incidente y zona (o usan "+1 Yo igual"), y se retira cuando 2 usuarios confirman "Ya está todo bien".\n\n• ¿Necesito iniciar sesión con Google para usar la app?\nNo. Todas las rutas, paradas, Guías, el planificador y "Voy a bordo" funcionan sin cuenta. Iniciar sesión con Google es opcional, gratuito, en un clic y sin contraseñas.\n\n• ¿Qué pasó con las cuentas creadas antes de activar Google?\nSe reiniciaron las cuentas de prueba de la etapa Beta inicial. Si ya habías entrado antes, solo vuelve a iniciar sesión con tu cuenta de Google y podrás cambiar tu nombre de usuario en tu perfil cuando quieras.\n\n• ¿A qué hora pasan los camiones?\nLa mayoría inicia alrededor de las 5:30 AM y realiza sus últimas vueltas entre las 9:30 PM y 10:30 PM, con frecuencias aproximadas de 8 a 20 minutos según la ruta.'
+        body: ''
     },
     'transporte_mzt': {
         title: 'Guía del Transporte en Mazatlán',
         icon: 'assets/icons/ui_camion.svg',
-        body: 'En Mazatlán operan principalmente dos agrupaciones urbanas:\n\n• Alianza de Camiones (Verdes / "Puro Sinaloa"):\nUnidades modernas —gran parte con aire acondicionado— que cubren corredores costeros (Malecón, Zona Dorada, Sábalo, Cerritos), Centro y colonias en expansión.\n\n• Águilas del Pacífico (Rojos):\nAutobuses tradicionales con cobertura amplia hacia colonias populares, zona norte, sur, Juárez y Centro Histórico.\n\nConsejos útiles para moverte:\n- Sentido de circulación: muchas rutas regresan por calles paralelas. Activa la ruta y sigue las flechas del mapa para pararte en la acera correcta.\n- Guías turísticas y paradas: usa el filtro "Guías" para llegar directo a Malecón, Acuario, Faro, Centro Histórico o Cerritos, y acerca el mapa para ver paraderos.\n- Desvíos y bloqueos del día: revisa la campana de Avisos o el banner superior por si hay cierres por obras, lluvia o eventos.\n- Tarifas y horarios: lleva cambio exacto ($13–$16 MXN general; $3.50 MXN estudiante con credencial/TIIE). Horario habitual: ~5:30 AM a ~10:30 PM.'
+        body: 'En Mazatlán operan principalmente dos agrupaciones urbanas:\n\n• Alianza de Camiones (Verdes / "Puro Sinaloa"):\nUnidades modernas —gran parte con aire acondicionado— que cubren corredores costeros (Malecón, Zona Dorada, Sábalo, Cerritos), Centro y colonias en expansión.\n\n• Águilas del Pacífico (Rojos):\nAutobuses tradicionales con cobertura amplia hacia colonias populares, zona norte, sur, Juárez y Centro Histórico.\n\nConsejos útiles para moverte:\n- Sentido de circulación: muchas rutas regresan por calles paralelas. Activa la ruta y sigue las flechas del mapa para pararte en la acera correcta.\n- Guías turísticas y paradas: usa el filtro "Guías" para llegar directo a Malecón, Acuario, Faro, Centro Histórico o Cerritos, y acerca el mapa para ver paraderos.\n- Desvíos y bloqueos del día: revisa la campana de Avisos o el banner superior por si hay cierres por obras, lluvia o eventos.\n- Tarifas y horarios: lleva cambio exacto ($13–$16 MXN general; $3.50 MXN estudiante con credencial/TIIE). Horario habitual: ~5:30 AM a ~10:30 PM (aproximado en domingos y festivos).'
     },
     'acerca': {
         title: 'Acerca de Don Rutero',
         icon: 'assets/icons/ui_ubicacion.svg',
-        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy (Beta v1.0)?\n• Catálogo activo de 38 rutas y más de 545 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
+        body: 'Don Rutero es una plataforma web comunitaria y gratuita de movilidad urbana creada en Mazatlán, Sinaloa, para ayudar tanto a locales como a turistas a moverse en camión con claridad y sin perderse.\n\n¿Qué incluye hoy?\n• Catálogo activo de 40 rutas y más de 545 paradas georreferenciadas.\n• Trazados con flechas de dirección adaptativas y capa de tráfico vial en vivo de Mazatlán.\n• Planificador "¿Cómo Llego?" con rutas directas, transbordos, caminata, atajos personales (Casa / Chamba / Escuela) y Guías Turísticas.\n• Pulso comunitario en vivo: avistamientos "¡Vi pasar uno!" (15 min) y alertas ciudadanas por similitud (3 reportes = Alerta).\n• Modo "Voy a bordo" (simulación o GPS en vivo), códigos QR, compartir por WhatsApp, Favoritas y acceso rápido con Google.\n\nEste proyecto sigue creciendo gracias a la comunidad que usa el camión todos los días en el puerto.\n\n© 2026 Don Rutero · Todos los derechos reservados.'
     },
     'terminos': {
         title: 'Términos de Uso',
@@ -4981,8 +5297,9 @@ function showMenuModal(type) {
 
     window._activeInfoModalType = type;
 
-    const rCount = window._totalCatalogRoutes || (Array.isArray(allRoutes) && allRoutes.length > 0 ? allRoutes.length : 38);
-    const sCount = window._totalCatalogStops || 545;
+    const rCount = window._totalCatalogRoutes || (Array.isArray(allRoutes) && allRoutes.length > 0 ? allRoutes.length : 40);
+    const sCount = window._totalCatalogStops || (Array.isArray(allPhysicalStopsList) && allPhysicalStopsList.length > 0 ? allPhysicalStopsList.length : 545);
+    const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
     const localized = (window.DonRuteroI18n && typeof window.DonRuteroI18n.getLocalizedMenuModal === 'function')
         ? window.DonRuteroI18n.getLocalizedMenuModal(type, rCount, sCount)
         : null;
@@ -4990,20 +5307,31 @@ function showMenuModal(type) {
     const resolvedBody = localized
         ? localized.body
         : String(data.body || '')
-            .replace(/(?:27|38) rutas/g, `${rCount} rutas`)
+            .replace(/(?:27|38|40) rutas/g, `${rCount} rutas`)
             .replace(/(?:más de )?(?:420|470|545) paradas/g, `${sCount} paradas`);
     
     const modal = document.getElementById('info-modal');
     const titleEl = document.getElementById('info-modal-title');
     const bodyEl = document.getElementById('info-modal-body');
-    const iconEl = document.querySelector('#info-modal-icon img');
+    const iconBox = document.getElementById('info-modal-icon');
     
     if (titleEl) titleEl.textContent = resolvedTitle;
     if (bodyEl) {
-        bodyEl.textContent = resolvedBody;
+        if (type === 'guia_app') {
+            bodyEl.style.whiteSpace = 'normal';
+            bodyEl.innerHTML = renderHowToUseModalHtml(isEn);
+        } else if (type === 'faq') {
+            bodyEl.style.whiteSpace = 'normal';
+            bodyEl.innerHTML = renderFaqModalHtml(isEn, rCount, sCount);
+        } else {
+            bodyEl.style.whiteSpace = 'pre-line';
+            bodyEl.textContent = resolvedBody;
+        }
         bodyEl.scrollTop = 0;
     }
-    if (iconEl) iconEl.src = data.icon;
+    if (iconBox) {
+        iconBox.innerHTML = MODAL_SVG_ICONS[type] || MODAL_SVG_ICONS.transporte_mzt;
+    }
     
     if (modal) {
         modal.style.display = 'flex';
@@ -6412,9 +6740,10 @@ function extractFirstNoticeUrl(text) {
 
 function detectNoticeLinkMeta(safeUrl, customLabel) {
     const cleanCustom = typeof customLabel === 'string' ? customLabel.trim() : '';
+    const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
     let kind = 'external';
-    let label = 'Abrir enlace';
-    let shortLabel = 'Abrir';
+    let label = isEn ? 'Open link' : 'Abrir enlace';
+    let shortLabel = isEn ? 'Open' : 'Abrir';
 
     let host = '';
     let path = '';
@@ -6430,46 +6759,46 @@ function detectNoticeLinkMeta(safeUrl, customLabel) {
 
     if (safeUrl.startsWith('/') || noticeHostMatches(host, ['don-rutero.onrender.com'])) {
         kind = 'donrutero';
-        label = 'Abrir en Don Rutero';
-        shortLabel = 'Ir';
+        label = isEn ? 'Open in Don Rutero' : 'Abrir en Don Rutero';
+        shortLabel = isEn ? 'Go' : 'Ir';
     } else if (noticeHostMatches(host, ['facebook.com', 'fb.com', 'fb.watch', 'fb.me'])) {
         kind = 'facebook';
-        label = 'Ver en Facebook';
+        label = isEn ? 'View on Facebook' : 'Ver en Facebook';
         shortLabel = 'Facebook';
     } else if (noticeHostMatches(host, ['instagram.com', 'instagr.am'])) {
         kind = 'instagram';
-        label = 'Ver en Instagram';
+        label = isEn ? 'View on Instagram' : 'Ver en Instagram';
         shortLabel = 'Instagram';
     } else if (noticeHostMatches(host, ['tiktok.com'])) {
         kind = 'tiktok';
-        label = 'Ver en TikTok';
+        label = isEn ? 'View on TikTok' : 'Ver en TikTok';
         shortLabel = 'TikTok';
     } else if (noticeHostMatches(host, ['youtube.com', 'youtu.be'])) {
         kind = 'youtube';
-        label = 'Ver en YouTube';
+        label = isEn ? 'View on YouTube' : 'Ver en YouTube';
         shortLabel = 'YouTube';
     } else if (noticeHostMatches(host, ['x.com', 'twitter.com'])) {
         kind = 'x';
-        label = 'Ver en X';
-        shortLabel = 'Ver X';
+        label = isEn ? 'View on X' : 'Ver en X';
+        shortLabel = isEn ? 'View X' : 'Ver X';
     } else if (noticeHostMatches(host, ['wa.me', 'whatsapp.com'])) {
         kind = 'whatsapp';
-        label = 'Abrir en WhatsApp';
+        label = isEn ? 'Open in WhatsApp' : 'Abrir en WhatsApp';
         shortLabel = 'WhatsApp';
     } else if (noticeHostMatches(host, ['t.me', 'telegram.me'])) {
         kind = 'telegram';
-        label = 'Abrir en Telegram';
+        label = isEn ? 'Open in Telegram' : 'Abrir en Telegram';
         shortLabel = 'Telegram';
     } else if (noticeHostMatches(host, ['maps.app.goo.gl'])
             || (noticeHostMatches(host, ['google.com']) && path.startsWith('/maps'))
             || host.startsWith('maps.google.')) {
         kind = 'maps';
-        label = 'Ver en Google Maps';
+        label = isEn ? 'View in Google Maps' : 'Ver en Google Maps';
         shortLabel = 'Maps';
     } else if (noticeHostMatches(host, ['paypal.me', 'paypal.com', 'ko-fi.com', 'buymeacoffee.com'])) {
         kind = 'donate';
-        label = 'Apoyar / Donar';
-        shortLabel = 'Apoyar';
+        label = isEn ? 'Support / Donate' : 'Apoyar / Donar';
+        shortLabel = isEn ? 'Support' : 'Apoyar';
     }
 
     return {
@@ -6610,14 +6939,28 @@ function renderCityLiveBanner() {
         return;
     }
 
+    const isEn = Boolean(window.DonRuteroI18n && window.DonRuteroI18n.isEn());
     banner.className = `city-live-banner sev-${candidate.severity === 'danger' ? 'danger' : (candidate.severity === 'warning' ? 'warning' : 'info')}`;
     if (badgeEl) {
-        badgeEl.textContent = candidate.origin === 'auto_comunidad' ? 'BLOQUEO' : 'AVISO';
+        badgeEl.textContent = candidate.origin === 'auto_comunidad'
+            ? (isEn ? 'CLOSURE' : 'BLOQUEO')
+            : (isEn ? 'NOTICE' : 'AVISO');
     }
     const allowBannerLink = candidate.origin !== 'auto_comunidad';
     const bannerUrl = allowBannerLink ? (normalizeSafeNoticeUrl(candidate.actionUrl || '') || extractFirstNoticeUrl(candidate.body)) : '';
     const cleanBody = bannerUrl ? (stripUrlsForBanner(candidate.body) || candidate.body) : candidate.body;
-    textEl.textContent = `${candidate.title}: ${cleanBody}`;
+    let displayTitle = candidate.title || '';
+    let displayBody = cleanBody || '';
+    if (isEn) {
+        if (/grupo de facebook de don rutero/i.test(`${displayTitle} ${displayBody}`)) {
+            displayTitle = 'New Don Rutero Facebook group!';
+            displayBody = 'Join the Mazatlán bus riders community for live updates.';
+        } else if (window.DonRuteroI18n && typeof window.DonRuteroI18n.translateRouteDescription === 'function') {
+            displayTitle = window.DonRuteroI18n.translateRouteDescription(displayTitle);
+            displayBody = window.DonRuteroI18n.translateRouteDescription(displayBody);
+        }
+    }
+    textEl.textContent = displayBody ? `${displayTitle}: ${displayBody}` : displayTitle;
     if (linkEl) {
         if (bannerUrl) {
             const meta = detectNoticeLinkMeta(bannerUrl, candidate.actionLabel);
@@ -6636,6 +6979,14 @@ function renderCityLiveBanner() {
             linkEl.style.display = 'none';
             linkEl.removeAttribute('href');
         }
+    }
+    const moreBtn = document.getElementById('city-live-banner-more');
+    const closeBtn = document.getElementById('city-live-banner-close');
+    if (moreBtn) moreBtn.textContent = isEn ? 'View' : 'Ver';
+    if (closeBtn) {
+        const hideLabel = isEn ? 'Hide banner' : 'Ocultar banner';
+        closeBtn.title = hideLabel;
+        closeBtn.setAttribute('aria-label', hideLabel);
     }
     banner.dataset.noticeId = String(candidate.id);
     banner.style.display = 'flex';
@@ -6971,7 +7322,7 @@ const CURATED_TOURIST_GUIDES = [
         titleEn: 'Historic Center → Golden Zone',
         badge: 'Ahorras ~$120 vs app/taxi',
         badgeEn: 'Save ~$6 USD vs taxi',
-        fare: '$13 MXN',
+        fare: '$13–$16 MXN',
         tip: 'Sube por Av. Ejército Mexicano o Malecón (Sábalo Centro / Cerritos). Bájate frente a Plaza Laguna o Las Flores.',
         tipEn: 'Board along Av. del Mar (Malecón) on "Sábalo Centro" or "Cerritos". Get off across from Plaza Laguna / Las Flores.',
         from: { lat: 23.2041, lng: -106.4218, name: 'Centro / Mercado Pino Suárez' },
@@ -6982,7 +7333,7 @@ const CURATED_TOURIST_GUIDES = [
         titleEn: 'Cruise Port → Malecón / Aquarium',
         badge: 'Ahorras ~$140 vs taxi puerto',
         badgeEn: 'Save ~$7 USD vs port taxi',
-        fare: '$13 MXN',
+        fare: '$13–$16 MXN',
         tip: 'Camina hacia Av. Gabriel Leyva / Miguel Alemán afuera del puerto y toma ruta al Norte hacia Av. Del Mar.',
         tipEn: 'Walk 2 blocks out to Av. Gabriel Leyva / Miguel Alemán and take any northbound bus to Av. del Mar.',
         from: { lat: 23.1920, lng: -106.4160, name: 'Terminal de Cruceros' },
@@ -6993,7 +7344,7 @@ const CURATED_TOURIST_GUIDES = [
         titleEn: 'Golden Zone → El Faro Lighthouse',
         badge: 'Ahorras ~$130 vs taxi',
         badgeEn: 'Save ~$6.50 USD vs taxi',
-        fare: '$13 MXN',
+        fare: '$13–$16 MXN',
         tip: 'Toma Sábalo Centro hacia el Sur por toda la bahía; bájate en la glorieta de Olas Altas / Escollera y camina 6 min.',
         tipEn: 'Board "Sábalo Centro" southbound along the bay; get off at the Olas Altas / breakwater roundabout and walk 6 min.',
         from: { lat: 23.2555, lng: -106.4581, name: 'Zona Dorada' },
@@ -7004,7 +7355,7 @@ const CURATED_TOURIST_GUIDES = [
         titleEn: 'Main Bus Terminal → Golden Zone',
         badge: 'Ahorras ~$110 vs taxi central',
         badgeEn: 'Save ~$5.50 USD vs taxi',
-        fare: '$13 MXN',
+        fare: '$13–$16 MXN',
         tip: 'Sal a Av. Ejército Mexicano (a 2 cuadras); casi todas las rutas al Norte cruzan Rafael Buelna y Zona Dorada.',
         tipEn: 'Walk 2 blocks out to Av. Ejército Mexicano; most northbound buses cross Rafael Buelna & Golden Zone.',
         from: { lat: 23.2194, lng: -106.4158, name: 'Central Camionera' },
@@ -7015,7 +7366,7 @@ const CURATED_TOURIST_GUIDES = [
         titleEn: 'Downtown → Cerritos Beaches',
         badge: 'Ahorras ~$170 vs app/taxi',
         badgeEn: 'Save ~$8.50 USD vs taxi',
-        fare: '$13 MXN',
+        fare: '$13–$16 MXN',
         tip: 'Busca camiones con letrero "Sábalo Cerritos" o "Cerritos Juárez"; te llevan directo hasta la zona norte de hoteles.',
         tipEn: 'Look for buses marked "Sábalo Cerritos" or "Cerritos Juárez"—they run straight up to the north resort zone.',
         from: { lat: 23.2041, lng: -106.4218, name: 'Centro Mazatlán' },
@@ -7065,7 +7416,7 @@ function launchCuratedGuide(idx) {
     const dIn = document.getElementById('destination-input');
     if (oIn) oIn.value = g.from.name;
     if (dIn) dIn.value = g.to.name;
-    calculateTripRoute();
+    calculateTripRoute({ autoSelectFirst: true });
     if (isMobileViewport()) setMobileSheetState('half');
 }
 window.launchCuratedGuide = launchCuratedGuide;

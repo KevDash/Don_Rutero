@@ -4206,3 +4206,253 @@ body:has(.sidebar.collapsed) .city-live-banner {
     border: 1px solid #FCA5A5;
     color: #991B1B;
 }
+
+/* ==========================================================
+   POPUP ENRIQUECIDO DE PARADA, MINI LEYENDA Y AYUDA MODULAR
+   ========================================================== */
+.stop-popup-routes {
+    margin: 7px 0 6px 0;
+    padding-top: 6px;
+    border-top: 1px solid #E2E8F0;
+}
+.stop-popup-routes-label {
+    display: block;
+    font-size: 0.67rem;
+    font-weight: 700;
+    color: #64748B;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.stop-popup-routes-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: 240px;
+}
+.stop-popup-route-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #0F172A;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.stop-popup-route-chip:hover {
+    background: #EFF6FF;
+    border-color: #1D3557;
+}
+.stop-popup-route-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.stop-popup-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+}
+.stop-popup-action-btn {
+    flex: 1;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #0F172A;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.stop-popup-action-btn.is-origin {
+    background: #ECFDF5;
+    border-color: #6EE7B7;
+    color: #065F46;
+}
+.stop-popup-action-btn.is-dest {
+    background: #FFF1F2;
+    border-color: #FDA4AF;
+    color: #9F1239;
+}
+
+.map-route-legend {
+    position: absolute;
+    bottom: 24px;
+    left: 410px;
+    z-index: 942;
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    border-radius: 12px;
+    padding: 8px 12px;
+    box-shadow: var(--shadow-md);
+    max-width: 280px;
+    font-size: 0.75rem;
+    color: var(--text-primary);
+}
+.map-route-legend-title {
+    font-size: 0.67rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+}
+.map-route-legend-items {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.map-route-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 700;
+    font-size: 0.77rem;
+    color: var(--text-primary);
+    background: none;
+    border: none;
+    padding: 1px 0;
+    text-align: left;
+    cursor: pointer;
+}
+.map-route-legend-swatch {
+    width: 14px;
+    height: 4px;
+    border-radius: 99px;
+    flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+    .map-route-legend {
+        top: 64px;
+        bottom: auto;
+        left: 12px;
+        max-width: calc(100vw - 120px);
+        padding: 6px 9px;
+    }
+    body:not(.admin-body):has(.city-live-banner[style*="flex"]) .map-route-legend {
+        top: 112px;
+    }
+}
+
+.nearby-gps-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.detail-schedule-note {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    margin-top: 6px;
+    line-height: 1.4;
+}
+
+#info-modal-icon {
+    color: #E63E21;
+}
+#info-modal-icon svg {
+    width: 24px;
+    height: 24px;
+    display: block;
+}
+
+.howto-steps-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+}
+@media (max-width: 520px) {
+    .howto-steps-grid {
+        grid-template-columns: 1fr;
+    }
+}
+.howto-step-card {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 10px;
+}
+.howto-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: #E63E21;
+    color: #FFFFFF;
+    font-size: 0.72rem;
+    font-weight: 800;
+    margin-bottom: 5px;
+}
+.howto-step-card strong {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    margin-bottom: 3px;
+}
+.howto-step-card p {
+    margin: 0;
+    font-size: 0.74rem;
+    line-height: 1.38;
+    color: var(--text-secondary);
+}
+
+.faq-group-title {
+    font-size: 0.72rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #1D3557;
+    margin: 12px 0 6px 0;
+}
+.faq-group-title:first-child {
+    margin-top: 0;
+}
+.faq-accordion {
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    background: #FFFFFF;
+    margin-bottom: 7px;
+    padding: 8px 11px;
+}
+.faq-accordion summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.faq-accordion summary::-webkit-details-marker {
+    display: none;
+}
+.faq-accordion summary::after {
+    content: '+';
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--primary);
+    flex-shrink: 0;
+}
+.faq-accordion[open] summary::after {
+    content: '−';
+}
+.faq-accordion-body {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid #F1F5F9;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
