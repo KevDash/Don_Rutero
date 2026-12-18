@@ -1938,6 +1938,9 @@ const OSM_QUERY_REWRITES = [
 ];
 
 function expandOsmQuery(rawQuery) {
+    if (window.DonRuteroOsmSearch && typeof window.DonRuteroOsmSearch.expandOsmQuery === 'function') {
+        return window.DonRuteroOsmSearch.expandOsmQuery(rawQuery);
+    }
     let q = String(rawQuery || '').trim();
     for (const [pattern, replacement] of OSM_QUERY_REWRITES) {
         if (pattern.test(q)) {
@@ -1948,6 +1951,9 @@ function expandOsmQuery(rawQuery) {
 }
 
 function formatOsmSubtitle(item) {
+    if (window.DonRuteroOsmSearch && typeof window.DonRuteroOsmSearch.formatOsmSubtitle === 'function') {
+        return window.DonRuteroOsmSearch.formatOsmSubtitle(item);
+    }
     const addr = item && item.address ? item.address : {};
     const zone = addr.neighbourhood || addr.suburb || addr.quarter || addr.residential || '';
     const road = addr.road || '';
@@ -1979,21 +1985,46 @@ function attachDebouncedInputListener(inputEl, { onImmediate, onEmpty, onDebounc
     });
 }
 
-let osmSearchTimeout = null;
+const _osmTimers = new Map();
 const _osmRequests = new Map();
 const _osmRawPlacesCache = new Map();
 
-function renderOsmSuggestionsFromData(data, query, dropdownId, type) {
+function getMinAnyRouteDistMeters(lat, lng) {
+    if (!Array.isArray(allRoutes) || allRoutes.length === 0) return Infinity;
+    let best = Infinity;
+    for (let i = 0; i < allRoutes.length; i++) {
+        const d = getMinDistanceToRouteMeters(allRoutes[i], lat, lng);
+        if (d < best) {
+            best = d;
+            if (best <= 120) break;
+        }
+    }
+    return best;
+}
+
+function renderOsmSuggestionsFromData(data, query, dropdownId, type, options = {}) {
+    const isFinal = options.isFinal !== false;
     const dropdown = document.getElementById(dropdownId);
     if (!dropdown || dropdown.style.display === 'none') return;
     if (dropdown.dataset.lastQuery && dropdown.dataset.lastQuery !== query) return;
 
-    const seenKeys = new Set();
-    const acceptedPoints = [];
+    const osmHelper = window.DonRuteroOsmSearch;
+    const rankedList = osmHelper && typeof osmHelper.rankAndDeduplicateOsmResults === 'function'
+        ? osmHelper.rankAndDeduplicateOsmResults(data, query, {
+            limit: 6,
+            physicalStops: Array.isArray(allPhysicalStopsList) ? allPhysicalStopsList : [],
+            getMinRouteDistMeters: getMinAnyRouteDistMeters
+        })
+        : (Array.isArray(data) ? data : []).slice(0, 6);
+
+    const newSig = `${query}|` + rankedList.map(it => `${it.place_id || it.name || ''}:${it.lat}:${it.lon}`).join(',');
+    if (dropdown.dataset.osmSig === newSig && (rankedList.length > 0 || !isFinal)) {
+        return;
+    }
+
     let html = '';
 
-    (Array.isArray(data) ? data : []).forEach(item => {
-        if (acceptedPoints.length >= 4) return;
+    rankedList.forEach(item => {
         const fullName = item.display_name || '';
         const shortName = fullName.split(',')[0].trim();
         const lat = parseFloat(item.lat);
@@ -2006,36 +2037,18 @@ function renderOsmSuggestionsFromData(data, query, dropdownId, type) {
         const title = (item.name && item.name.trim())
             ? item.name.trim()
             : (isNaN(shortName) ? shortName : (fullName.split(',')[1]?.trim() || shortName));
-        const nTitle = normalizeSearchText(title);
-        if (!nTitle) return;
-
-        const addr = item.address || {};
-        const zoneKey = normalizeSearchText(addr.neighbourhood || addr.suburb || addr.quarter || '');
-        const dedupKey = `${nTitle}|${zoneKey}`;
-        if (seenKeys.has(dedupKey)) return;
-
-        // Evitar tramos duplicados muy cercanos de la misma avenida/calle
-        if (acceptedPoints.some(p => p.nTitle === nTitle && calculateDistanceMeters(lat, lng, p.lat, p.lng) < 120)) {
-            return;
-        }
-        // Evitar repetir exactamente una parada local ya mostrada a menos de 70 m
-        if (Array.isArray(allPhysicalStopsList) && allPhysicalStopsList.some(s =>
-            normalizeSearchText(s.name) === nTitle && calculateDistanceMeters(lat, lng, s.latitude, s.longitude) < 70
-        )) {
-            return;
-        }
-
-        seenKeys.add(dedupKey);
-        acceptedPoints.push({ nTitle, lat, lng });
+        if (!normalizeSearchText(title)) return;
 
         const inferredType = inferOsmStopType(item.class || item.category, item.type);
         const config = (typeof getStopIconConfig === 'function')
             ? getStopIconConfig(title, inferredType)
             : { iconKey: 'parada', bgColor: '#2563eb', category: 'OpenStreetMap' };
         const color = safeUserColor(config.bgColor, '#2563eb');
-        const badgeText = config.category && config.category !== 'Parada Oficial del Sistema'
-            ? `${config.category} · OSM`
-            : 'OpenStreetMap';
+        const badgeText = osmHelper && typeof osmHelper.getOsmKindBadge === 'function'
+            ? osmHelper.getOsmKindBadge(item, config.category)
+            : (config.category && config.category !== 'Parada Oficial del Sistema'
+                ? `${config.category} · OSM`
+                : 'OpenStreetMap');
         const iconMarkup = (typeof renderStopCategorySvg === 'function')
             ? renderStopCategorySvg(config.iconKey, 15)
             : `<img src="assets/icons/ui_ubicacion.svg" alt="" style="filter: brightness(0) invert(1); width: 14px; height: 14px;">`;
@@ -2066,10 +2079,11 @@ function renderOsmSuggestionsFromData(data, query, dropdownId, type) {
 
     const placeholder = dropdown.querySelector('[data-empty-placeholder="true"]');
     if (html !== '') {
+        dropdown.dataset.osmSig = newSig;
         if (placeholder) placeholder.remove();
         dropdown.querySelectorAll('.search-suggestion-item[data-osm-suggestion="true"]').forEach(el => el.remove());
-        dropdown.innerHTML += html;
-    } else if (placeholder) {
+        dropdown.insertAdjacentHTML('beforeend', html);
+    } else if (isFinal && placeholder) {
         if (type === 'main') {
             dropdown.style.display = 'none';
             dropdown.innerHTML = '';
@@ -2081,6 +2095,7 @@ function renderOsmSuggestionsFromData(data, query, dropdownId, type) {
 
 async function fetchOSMPlaces(query, dropdownId, type) {
     if (query.length < 3) return;
+    const osmHelper = window.DonRuteroOsmSearch;
     const expanded = expandOsmQuery(query);
     const cacheKey = normalizeSearchText(expanded);
 
@@ -2089,8 +2104,8 @@ async function fetchOSMPlaces(query, dropdownId, type) {
         try { prev.controller.abort(); } catch (_) {}
     }
 
-    if (cacheKey && _osmRawPlacesCache.has(cacheKey)) {
-        renderOsmSuggestionsFromData(_osmRawPlacesCache.get(cacheKey), query, dropdownId, type);
+    if (!(osmHelper && typeof osmHelper.fetchRawMazatlanPlaces === 'function') && cacheKey && _osmRawPlacesCache.has(cacheKey)) {
+        renderOsmSuggestionsFromData(_osmRawPlacesCache.get(cacheKey), query, dropdownId, type, { isFinal: true });
         return;
     }
 
@@ -2099,36 +2114,46 @@ async function fetchOSMPlaces(query, dropdownId, type) {
     _osmRequests.set(dropdownId, { seq, controller });
     const timeoutId = controller ? setTimeout(() => {
         try { controller.abort('timeout'); } catch (_) {}
-    }, 6000) : null;
-
-    const params = new URLSearchParams({
-        q: `${expanded}, Mazatlán, Sinaloa, México`,
-        format: 'jsonv2',
-        limit: '7',
-        addressdetails: '1',
-        viewbox: MAZATLAN_OSM_VIEWBOX,
-        bounded: '1',
-        countrycodes: 'mx',
-        'accept-language': 'es'
-    });
-    const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+    }, 5500) : null;
 
     try {
-        const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
-        if (timeoutId) clearTimeout(timeoutId);
-        const data = await response.json();
-        if (cacheKey && Array.isArray(data)) {
-            if (_osmRawPlacesCache.size >= 60) {
-                const oldestKey = _osmRawPlacesCache.keys().next().value;
-                _osmRawPlacesCache.delete(oldestKey);
+        if (osmHelper && typeof osmHelper.fetchRawMazatlanPlaces === 'function') {
+            await osmHelper.fetchRawMazatlanPlaces(
+                query,
+                controller ? controller.signal : undefined,
+                (partialData, isFinal) => {
+                    const currentReq = _osmRequests.get(dropdownId);
+                    if (currentReq && currentReq.seq !== seq) return;
+                    renderOsmSuggestionsFromData(partialData, query, dropdownId, type, { isFinal });
+                }
+            );
+            if (timeoutId) clearTimeout(timeoutId);
+        } else {
+            const params = new URLSearchParams({
+                q: `${expanded}, Mazatlán, Sinaloa, México`,
+                format: 'jsonv2',
+                limit: '7',
+                addressdetails: '1',
+                viewbox: MAZATLAN_OSM_VIEWBOX,
+                bounded: '1',
+                countrycodes: 'mx',
+                'accept-language': 'es'
+            });
+            const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+            const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
+            if (timeoutId) clearTimeout(timeoutId);
+            const data = await response.json();
+            if (cacheKey && Array.isArray(data)) {
+                if (_osmRawPlacesCache.size >= 60) {
+                    const oldestKey = _osmRawPlacesCache.keys().next().value;
+                    _osmRawPlacesCache.delete(oldestKey);
+                }
+                _osmRawPlacesCache.set(cacheKey, data);
             }
-            _osmRawPlacesCache.set(cacheKey, data);
+            const currentReq = _osmRequests.get(dropdownId);
+            if (currentReq && currentReq.seq !== seq) return;
+            renderOsmSuggestionsFromData(data, query, dropdownId, type, { isFinal: true });
         }
-
-        const currentReq = _osmRequests.get(dropdownId);
-        if (currentReq && currentReq.seq !== seq) return;
-
-        renderOsmSuggestionsFromData(data, query, dropdownId, type);
     } catch (e) {
         if (timeoutId) clearTimeout(timeoutId);
         const aborted = e && e.name === 'AbortError';
@@ -2149,15 +2174,34 @@ async function fetchOSMPlaces(query, dropdownId, type) {
 
 function scheduleOsmPlaceLookup(query, dropdownId, type) {
     if (query.length < 3) return;
-    if (osmSearchTimeout) clearTimeout(osmSearchTimeout);
+    const prevTimer = _osmTimers.get(dropdownId);
+    if (prevTimer) clearTimeout(prevTimer);
+
+    const dropdown = document.getElementById(dropdownId);
+    if (dropdown) delete dropdown.dataset.osmSig;
+
+    const osmHelper = window.DonRuteroOsmSearch;
     const cacheKey = normalizeSearchText(expandOsmQuery(query));
-    if (cacheKey && _osmRawPlacesCache.has(cacheKey)) {
+    const isCached = (osmHelper && typeof osmHelper.hasCachedQuery === 'function' && osmHelper.hasCachedQuery(query))
+        || (cacheKey && _osmRawPlacesCache.has(cacheKey));
+
+    if (isCached) {
         fetchOSMPlaces(query, dropdownId, type);
         return;
     }
-    osmSearchTimeout = setTimeout(() => {
+
+    if (osmHelper && typeof osmHelper.getInstantCuratedCandidates === 'function') {
+        const instant = osmHelper.getInstantCuratedCandidates(query);
+        if (instant.length > 0) {
+            renderOsmSuggestionsFromData(instant, query, dropdownId, type, { isFinal: false });
+        }
+    }
+
+    const timer = setTimeout(() => {
+        _osmTimers.delete(dropdownId);
         fetchOSMPlaces(query, dropdownId, type);
-    }, 350);
+    }, 200);
+    _osmTimers.set(dropdownId, timer);
 }
 function getRoutesPassingStop(stop, limit = 8) {
     if (!stop || !Array.isArray(allRoutes)) return [];

@@ -2140,21 +2140,57 @@ function renderAdminLocalSearchResults(query) {
     return localCount;
 }
 
-function renderAdminOSMItemsIntoDropdown(items, trimmed) {
+function getAdminMinRouteDistMeters(lat, lng) {
+    if (!Array.isArray(adminRoutes) || adminRoutes.length === 0) return Infinity;
+    const cosLat = Math.cos(lat * Math.PI / 180);
+    let best = Infinity;
+    for (const r of adminRoutes) {
+        const coords = r && Array.isArray(r.coordinatesList) ? r.coordinatesList : null;
+        if (!coords) continue;
+        for (let i = 0; i < coords.length; i += 2) {
+            const p = coords[i];
+            if (p.latitude == null || p.longitude == null) continue;
+            const dLat = (Number(p.latitude) - lat) * 111320;
+            const dLng = (Number(p.longitude) - lng) * 111320 * cosLat;
+            const d = Math.hypot(dLat, dLng);
+            if (d < best) {
+                best = d;
+                if (best <= 120) return best;
+            }
+        }
+    }
+    return best;
+}
+
+function renderAdminOSMItemsIntoDropdown(items, trimmed, isFinal = true) {
     const dropdown = document.getElementById('admin-osm-suggestions');
     if (!dropdown || dropdown.style.display === 'none') return;
     if (dropdown.dataset.lastQuery && dropdown.dataset.lastQuery !== trimmed) return;
 
-    adminOsmSearchResults = (Array.isArray(items) ? items : []).filter(item => {
-        const lat = parseFloat(item.lat);
-        const lng = parseFloat(item.lon);
-        return !isNaN(lat) && !isNaN(lng) && lat >= 23.13 && lat <= 23.38 && lng >= -106.54 && lng <= -106.28;
-    });
+    const osmHelper = window.DonRuteroOsmSearch;
+    const ranked = (osmHelper && typeof osmHelper.rankAndDeduplicateOsmResults === 'function')
+        ? osmHelper.rankAndDeduplicateOsmResults(items, trimmed, {
+            limit: 6,
+            physicalStops: Array.isArray(physicalStopsData) ? physicalStopsData : [],
+            getMinRouteDistMeters: getAdminMinRouteDistMeters
+        })
+        : (Array.isArray(items) ? items : []).filter(item => {
+            const lat = parseFloat(item.lat);
+            const lng = parseFloat(item.lon);
+            return !isNaN(lat) && !isNaN(lng) && lat >= 23.13 && lat <= 23.38 && lng >= -106.54 && lng <= -106.28;
+        }).slice(0, 6);
 
+    const sig = `${trimmed}|` + ranked.map(it => `${it.place_id || it.name || ''}:${it.lat}:${it.lon}`).join(',');
+    if (dropdown.dataset.osmSig === sig && (ranked.length > 0 || !isFinal)) {
+        return;
+    }
+
+    adminOsmSearchResults = ranked;
     const placeholder = dropdown.querySelector('[data-admin-osm-placeholder="true"]');
     dropdown.querySelectorAll('[data-osm-idx]').forEach(el => el.remove());
 
     if (adminOsmSearchResults.length === 0) {
+        if (!isFinal) return;
         const hasLocal = dropdown.querySelector('[data-admin-route-id], [data-admin-stop-id]') !== null;
         if (placeholder) {
             if (hasLocal) placeholder.remove();
@@ -2163,14 +2199,20 @@ function renderAdminOSMItemsIntoDropdown(items, trimmed) {
         return;
     }
 
+    dropdown.dataset.osmSig = sig;
     const osmHtml = adminOsmSearchResults.map((item, idx) => {
         const firstPart = (item.display_name || '').split(',')[0].trim();
         const title = item.name || (isNaN(firstPart) ? firstPart : ((item.display_name || '').split(',')[1] || firstPart).trim());
-        const address = formatOSMAddress(item) || item.display_name || 'Mazatlán, Sinaloa';
+        const address = (osmHelper && typeof osmHelper.formatOsmSubtitle === 'function'
+            ? osmHelper.formatOsmSubtitle(item)
+            : formatOSMAddress(item)) || item.display_name || 'Mazatlán, Sinaloa';
         const stopType = inferStopTypeFromOSM(item.class, item.type);
         const config = (typeof getStopIconConfig === 'function')
             ? getStopIconConfig(title, stopType)
             : { iconUrl: 'assets/icons/ui_ubicacion.svg', bgColor: '#059669', category: 'Lugar OSM' };
+        const badgeLabel = osmHelper && typeof osmHelper.getOsmKindBadge === 'function'
+            ? osmHelper.getOsmKindBadge(item, config.category)
+            : `${config.category || 'Lugar'} · OSM`;
 
         const osmIconHtml = (typeof renderStopCategorySvg === 'function')
             ? renderStopCategorySvg(config.iconKey, 15)
@@ -2183,7 +2225,7 @@ function renderAdminOSMItemsIntoDropdown(items, trimmed) {
                 <div class="suggestion-content">
                     <div class="suggestion-title">${escapeAdminHtml(title)}</div>
                     <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                        <span class="suggestion-badge" style="background: ${config.bgColor}15; color: ${config.bgColor};">${escapeAdminHtml(`${config.category || 'Lugar'} · OSM`)}</span>
+                        <span class="suggestion-badge" style="background: ${config.bgColor}15; color: ${config.bgColor};">${escapeAdminHtml(badgeLabel)}</span>
                         <span class="suggestion-subtitle">${escapeAdminHtml(address)}</span>
                     </div>
                 </div>
@@ -2210,13 +2252,15 @@ async function searchAdminOSMPlaces(query, options = {}) {
 
     const trimmed = (query || '').trim();
     if (!options.skipLocalRender) {
+        delete dropdown.dataset.osmSig;
         renderAdminLocalSearchResults(trimmed);
     }
     if (trimmed.length < 3) return;
 
+    const osmHelper = window.DonRuteroOsmSearch;
     const cacheKey = normalizeAdminSearchText(trimmed);
-    if (cacheKey && _adminOsmQueryCache.has(cacheKey)) {
-        renderAdminOSMItemsIntoDropdown(_adminOsmQueryCache.get(cacheKey), trimmed);
+    if (!(osmHelper && typeof osmHelper.fetchRawMazatlanPlaces === 'function') && cacheKey && _adminOsmQueryCache.has(cacheKey)) {
+        renderAdminOSMItemsIntoDropdown(_adminOsmQueryCache.get(cacheKey), trimmed, true);
         return;
     }
 
@@ -2227,33 +2271,44 @@ async function searchAdminOSMPlaces(query, options = {}) {
     const seq = ++_adminOsmReqSeq;
     const timeoutId = _adminOsmController ? setTimeout(() => {
         try { _adminOsmController.abort('timeout'); } catch (_) {}
-    }, 6000) : null;
+    }, 5500) : null;
 
     try {
-        const params = new URLSearchParams({
-            q: `${trimmed}, Mazatlán, Sinaloa, México`,
-            format: 'jsonv2',
-            limit: '6',
-            addressdetails: '1',
-            viewbox: '-106.54,23.38,-106.28,23.13',
-            bounded: '1',
-            countrycodes: 'mx',
-            'accept-language': 'es'
-        });
-        const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
-        const response = await fetch(url, _adminOsmController ? { signal: _adminOsmController.signal } : undefined);
-        if (timeoutId) clearTimeout(timeoutId);
-        const data = await response.json();
-        if (cacheKey && Array.isArray(data)) {
-            if (_adminOsmQueryCache.size >= 50) {
-                const oldestKey = _adminOsmQueryCache.keys().next().value;
-                _adminOsmQueryCache.delete(oldestKey);
+        if (osmHelper && typeof osmHelper.fetchRawMazatlanPlaces === 'function') {
+            await osmHelper.fetchRawMazatlanPlaces(
+                trimmed,
+                _adminOsmController ? _adminOsmController.signal : undefined,
+                (partialData, isFinal) => {
+                    if (seq !== _adminOsmReqSeq) return;
+                    renderAdminOSMItemsIntoDropdown(partialData, trimmed, isFinal);
+                }
+            );
+            if (timeoutId) clearTimeout(timeoutId);
+        } else {
+            const params = new URLSearchParams({
+                q: `${trimmed}, Mazatlán, Sinaloa, México`,
+                format: 'jsonv2',
+                limit: '6',
+                addressdetails: '1',
+                viewbox: '-106.54,23.38,-106.28,23.13',
+                bounded: '1',
+                countrycodes: 'mx',
+                'accept-language': 'es'
+            });
+            const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+            const response = await fetch(url, _adminOsmController ? { signal: _adminOsmController.signal } : undefined);
+            if (timeoutId) clearTimeout(timeoutId);
+            const data = await response.json();
+            if (cacheKey && Array.isArray(data)) {
+                if (_adminOsmQueryCache.size >= 50) {
+                    const oldestKey = _adminOsmQueryCache.keys().next().value;
+                    _adminOsmQueryCache.delete(oldestKey);
+                }
+                _adminOsmQueryCache.set(cacheKey, data);
             }
-            _adminOsmQueryCache.set(cacheKey, data);
+            if (seq !== _adminOsmReqSeq) return;
+            renderAdminOSMItemsIntoDropdown(data, trimmed, true);
         }
-        if (seq !== _adminOsmReqSeq) return;
-
-        renderAdminOSMItemsIntoDropdown(data, trimmed);
     } catch (err) {
         if (timeoutId) clearTimeout(timeoutId);
         const aborted = err && err.name === 'AbortError';
